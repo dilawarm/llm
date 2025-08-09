@@ -1,4 +1,4 @@
-# Python Template
+# llm
 
 A basic Python project template that actually works. Nothing fancy, just the stuff you need to get going.
 
@@ -46,7 +46,7 @@ That's it. You're ready to code.
 
 ## Development
 
-The main code goes in `python_template/`. There's already a simple function in `main.py` to get you started.
+The main code goes in `llm/`. There's already a simple function in `main.py` to get you started.
 
 ### Common commands
 
@@ -82,13 +82,13 @@ Build and run with Docker:
 
 ```bash
 # Build the image
-docker build -t python-template .
+docker build -t llm .
 
 # Run it
-docker run -it python-template /bin/bash
+docker run -it llm /bin/bash
 
 # Run tests in Docker
-docker run --rm python-template uv run make test
+docker run --rm llm uv run make test
 ```
 
 ## Testing
@@ -149,8 +149,8 @@ This triggers the release workflow and publishes your Docker image.
 ## Project structure
 
 ```
-python-template/
-├── python_template/          # Your main code
+llm/
+├── llm/          # Your main code
 │   ├── __init__.py
 │   └── main.py
 ├── tests/                    # Your tests
