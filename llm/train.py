@@ -29,17 +29,9 @@ def configure_torch_compile() -> None:
         config.coordinate_descent_tuning = True
         config.coordinate_descent_check_all_directions = True
         config.epilogue_fusion = False
-        # Avoid CUDA graphs pool issues by disabling cudagraph trees
-        if hasattr(config, "cudagraph_trees"):
-            config.cudagraph_trees = False
+        # Leave cudagraphs at defaults; reduce-overhead mode won't use them.
     except Exception:
         pass
-    # Reduce graph breaks on scalar extracts
-    if hasattr(torch, "_dynamo") and hasattr(torch._dynamo, "config"):
-        try:
-            torch._dynamo.config.capture_scalar_outputs = True
-        except Exception:
-            pass
 
 
 @dataclass
@@ -136,10 +128,10 @@ def train(cfg: TrainConfig) -> None:
     except Exception:
         pass
 
-    # Compile model forward for speed (cudagraphs disabled in config), and explicitly disable capture
+    # Compile model forward for speed with low overhead
     if cfg.compile and hasattr(torch, "compile"):
         try:
-            compiled = torch.compile(model, mode="max-autotune", fullgraph=False, backend="inductor", options={"triton.cudagraphs": False})
+            compiled = torch.compile(model, mode="reduce-overhead", fullgraph=False, backend="inductor")
             model = cast(GatedUNetTransformer, compiled)
         except Exception:
             pass

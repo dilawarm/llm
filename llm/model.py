@@ -43,8 +43,7 @@ class SpectralScaledLinear(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = cast(torch.Tensor, self.linear(x))
-        # Break aliasing when compiled/captured
-        return (out * 1).clone() * self.scale
+        return out * self.scale
 
 
 class RoPE(nn.Module):
@@ -373,7 +372,7 @@ class GatedUNetTransformer(nn.Module):
 
     def forward(self, input_ids: torch.Tensor, attn_mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
         # input_ids: (b, s)
-        x = self.token_embedding(input_ids).clone()
+        x = self.token_embedding(input_ids)
         x = self.pos_dropout(x)
 
         hidden_states: list[torch.Tensor] = []
