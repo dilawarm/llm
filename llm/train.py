@@ -119,7 +119,8 @@ def train(cfg: TrainConfig) -> None:
             # Help cudagraphs avoid alias reuse between invocations
             if cfg.device == "cuda" and hasattr(torch._C, "_cuda_mark_cudagraph_step_begin"):
                 torch._C._cuda_mark_cudagraph_step_begin()
-            compiled = torch.compile(model, mode="max-autotune")
+            # Prefer reduce-overhead backend off to avoid cudagraphs until stabilized
+            compiled = torch.compile(model, mode="max-autotune", fullgraph=False, backend="inductor")
             model = cast(GatedUNetTransformer, compiled)
         except Exception:
             pass
