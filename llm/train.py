@@ -180,6 +180,12 @@ def train(cfg: TrainConfig) -> None:
         tokens_iter = 0
 
         for micro in range(cfg.grad_accum_steps):
+            # Mark the beginning of a new iteration for CUDA Graphs when compiled
+            try:
+                if cfg.device == "cuda" and hasattr(torch.compiler, "cudagraph_mark_step_begin"):
+                    torch.compiler.cudagraph_mark_step_begin()  # type: ignore[no-untyped-call]
+            except Exception:
+                pass
             try:
                 x, y = next(data_iter)
             except StopIteration:
@@ -330,6 +336,11 @@ def train(cfg: TrainConfig) -> None:
             n_batches = 0
             with torch.no_grad():
                 for _ in range(40):  # limit validation batches for speed
+                    try:
+                        if cfg.device == "cuda" and hasattr(torch.compiler, "cudagraph_mark_step_begin"):
+                            torch.compiler.cudagraph_mark_step_begin()  # type: ignore[no-untyped-call]
+                    except Exception:
+                        pass
                     try:
                         x, y = next(iter(valid_loader))
                     except StopIteration:
