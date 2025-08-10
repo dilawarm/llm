@@ -60,6 +60,10 @@ class TrainConfig:
     bf16: bool = True
     compile: bool = True
     gpu_peak_flops_tflops: float = 989.0  # H100 ~ 989 TFLOPS BF16 theoretical (approx)
+    # wandb
+    wandb_project: str = "owt-unet-transformer"
+    wandb_name: str = "owt-unet-transformer"
+    wandb_suffix_timestamp: bool = True
 
 
 def linear_schedule(step: int, total: int, start: float, end: float) -> float:
@@ -126,8 +130,15 @@ def train(cfg: TrainConfig) -> None:
     train_loader = create_dataloader(cfg.train_path, batch_size=cfg.batch_size_start, packing=packing, num_workers=8)
     valid_loader = create_dataloader(cfg.valid_path, batch_size=cfg.batch_size_start, packing=packing, num_workers=4)
 
+    # Resolve W&B run name
+    run_name: str | None = None
+    if cfg.wandb_name:
+        ts = time.strftime("%Y%m%d_%H%M%S", time.gmtime()) if cfg.wandb_suffix_timestamp else ""
+        run_name = f"{cfg.wandb_name}{('_' + ts) if ts else ''}"
+
     wandb.init(
-        project="owt-unet-transformer",
+        project=cfg.wandb_project,
+        name=run_name,
         config={
             "seq_len": cfg.seq_len,
             "batch_size_start": cfg.batch_size_start,
@@ -382,7 +393,18 @@ if __name__ == "__main__":
     parser.add_argument("--valid", type=str, default="training_data/owt_valid_tokens.npy")
     parser.add_argument("--seq-len", type=int, default=512)
     parser.add_argument("--max-steps", type=int, default=20000)
+    parser.add_argument("--wandb-project", type=str, default="owt-unet-transformer")
+    parser.add_argument("--wandb-name", type=str, default="owt-unet-transformer")
+    parser.add_argument("--no-wandb-timestamp", action="store_true", help="Disable timestamp suffix on W&B run name")
     args = parser.parse_args()
 
-    cfg = TrainConfig(train_path=args.train, valid_path=args.valid, seq_len=args.seq_len, max_steps=args.max_steps)
+    cfg = TrainConfig(
+        train_path=args.train,
+        valid_path=args.valid,
+        seq_len=args.seq_len,
+        max_steps=args.max_steps,
+        wandb_project=args.wandb_project,
+        wandb_name=args.wandb_name,
+        wandb_suffix_timestamp=not args.no_wandb_timestamp,
+    )
     train(cfg)
