@@ -144,10 +144,10 @@ def train(cfg: TrainConfig) -> None:
         except Exception:
             pass
 
-    # Compile model forward for speed (cudagraphs disabled in config)
+    # Compile model forward for speed (cudagraphs disabled in config), and explicitly disable capture
     if cfg.compile and hasattr(torch, "compile"):
         try:
-            compiled = torch.compile(model, mode="max-autotune", fullgraph=False, backend="inductor")
+            compiled = torch.compile(model, mode="max-autotune", fullgraph=False, backend="inductor", options={"triton.cudagraphs": False})
             model = cast(GatedUNetTransformer, compiled)
         except Exception:
             pass
