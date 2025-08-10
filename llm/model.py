@@ -240,10 +240,9 @@ class Attention(nn.Module):
             sigma = self.sigma.clamp(min=0.5, max=2.0)
             scores = scores / sigma
 
-        # Apply attention temperature (annealed externally)
-        # Use a detached scalar to avoid confusing mypy about callability
-        temp_val = float(self.attn_temp.clamp(min=0.8, max=1.4).item())
-        scores = scores / temp_val
+        # Apply attention temperature (annealed externally) without .item() to avoid graph breaks
+        temp = self.attn_temp.clamp(min=0.8, max=1.4)
+        scores = scores / temp
 
         attn = F.softmax(scores, dim=-1)
         # Compute average entropy for monitoring
@@ -320,7 +319,8 @@ class GatedUNetTransformer(nn.Module):
         self.max_seq_len = max_seq_len
         self.num_layers = num_layers
         self.num_heads = num_heads
-        self.use_gradient_checkpointing = True
+        # Keep off by default; trainer will enable on CUDA. Prevents CPU test issues.
+        self.use_gradient_checkpointing = False
 
         # Token embedding and LM head tied
         self.vocab_size = 50257  # default GPT-2 vocab size, can be overridden at runtime
@@ -386,7 +386,8 @@ class GatedUNetTransformer(nn.Module):
                     out, ent = self.block_list[i](inp, mask)
                     return out, ent
 
-                x, entropy = checkpoint(run_block, x, attn_mask, use_reentrant=True)
+                # Non-reentrant checkpointing is recommended with torch.compile to avoid graph breaks
+                x, entropy = checkpoint(run_block, x, attn_mask, use_reentrant=False)
             else:
                 x, entropy = self.block_list[i](x, attn_mask)
             attn_entropies.append(entropy)
