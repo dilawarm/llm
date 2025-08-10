@@ -147,23 +147,24 @@ def train(cfg: TrainConfig) -> None:
         ts = time.strftime("%Y%m%d_%H%M%S", time.gmtime()) if cfg.wandb_suffix_timestamp else ""
         run_name = f"{cfg.wandb_name}{('_' + ts) if ts else ''}"
 
-    wandb.init(
-        project=cfg.wandb_project,
-        name=run_name,
-        config={
-            "seq_len": cfg.seq_len,
-            "batch_size_start": cfg.batch_size_start,
-            "batch_size_after": cfg.batch_size_after,
-            "grad_accum_steps": cfg.grad_accum_steps,
-            "dropout_start": cfg.dropout_start,
-            "dropout_end": cfg.dropout_end,
-            "temp_start": cfg.temp_start,
-            "temp_end": cfg.temp_end,
-            "muon_lr": cfg.muon_lr,
-            "adam_emb_lr": cfg.adam_emb_lr,
-            "adam_head_lr": cfg.adam_head_lr,
-        },
-    )
+    if os.environ.get("WANDB_DISABLED", "").lower() not in {"true", "1", "yes"}:
+        wandb.init(
+            project=cfg.wandb_project,
+            name=run_name,
+            config={
+                "seq_len": cfg.seq_len,
+                "batch_size_start": cfg.batch_size_start,
+                "batch_size_after": cfg.batch_size_after,
+                "grad_accum_steps": cfg.grad_accum_steps,
+                "dropout_start": cfg.dropout_start,
+                "dropout_end": cfg.dropout_end,
+                "temp_start": cfg.temp_start,
+                "temp_end": cfg.temp_end,
+                "muon_lr": cfg.muon_lr,
+                "adam_emb_lr": cfg.adam_emb_lr,
+                "adam_head_lr": cfg.adam_head_lr,
+            },
+        )
 
     criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
 
@@ -396,7 +397,11 @@ if __name__ == "__main__":
     parser.add_argument("--wandb-project", type=str, default="owt-unet-transformer")
     parser.add_argument("--wandb-name", type=str, default="owt-unet-transformer")
     parser.add_argument("--no-wandb-timestamp", action="store_true", help="Disable timestamp suffix on W&B run name")
+    parser.add_argument("--disable-wandb", action="store_true", help="Disable Weights & Biases logging")
     args = parser.parse_args()
+
+    if args.disable_wandb:
+        os.environ["WANDB_DISABLED"] = "true"
 
     cfg = TrainConfig(
         train_path=args.train,
