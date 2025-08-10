@@ -386,8 +386,9 @@ class GatedUNetTransformer(nn.Module):
                     out, ent = self.block_list[i](inp, mask)
                     return out, ent
 
-                # Non-reentrant checkpointing is recommended with torch.compile to avoid graph breaks
-                x, entropy = checkpoint(run_block, x, attn_mask, use_reentrant=False)
+                # Use non-reentrant checkpointing and disable save mismatch checks to avoid DDP-style issues
+                with torch.utils.checkpoint.set_checkpoint_debug_enabled(False):
+                    x, entropy = checkpoint(run_block, x, attn_mask, use_reentrant=False)
             else:
                 x, entropy = self.block_list[i](x, attn_mask)
             attn_entropies.append(entropy)
