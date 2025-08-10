@@ -380,14 +380,16 @@ class GatedUNetTransformer(nn.Module):
 
         for i in range(16):
             if self.training and self.use_gradient_checkpointing:
+                # Only checkpoint the activations path; exclude auxiliary entropy from graph
+                def run_block_x(inp: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:
+                    out_pair = self.block_list[i](inp, mask)
+                    out = cast(torch.Tensor, out_pair[0])
+                    return out
 
-                def run_block(inp: torch.Tensor, mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
-                    out, ent = self.block_list[i](inp, mask)
-                    return out, ent
-
-                # Use non-reentrant checkpointing and disable save mismatch checks to avoid DDP-style issues
                 with torch.utils.checkpoint.set_checkpoint_debug_enabled(False):
-                    x, entropy = checkpoint(run_block, x, attn_mask, use_reentrant=False)
+                    x = checkpoint(run_block_x, x, attn_mask, use_reentrant=False)
+                # Provide a placeholder entropy for logging; avoid graph involvement
+                entropy = torch.zeros((), device=x.device, dtype=torch.float32)
             else:
                 x, entropy = self.block_list[i](x, attn_mask)
             attn_entropies.append(entropy)
