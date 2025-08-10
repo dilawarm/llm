@@ -24,7 +24,12 @@ dynamic = ["version"]
 description = "Project description"
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "muon-optimizer",
+    "numpy>=2.3.2",
+    "torch>=2.8.0",
+    "wandb>=0.21.1",
+]
 
 [tool.uv]
 native-tls = true
@@ -47,3 +52,6 @@ required-version = ">=0.7.2"
 [tool.uv.pip]
 python-version = "3.13"
 reinstall-package = ["ruff"]
+
+[tool.uv.sources]
+muon-optimizer = { git = "https://github.com/KellerJordan/Muon" }

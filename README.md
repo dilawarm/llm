@@ -91,6 +91,16 @@ docker run -it llm /bin/bash
 docker run --rm llm uv run make test
 ```
 
+## Training on OpenWebText
+
+Example run (expects `owt_train_tokens.npy` and `owt_valid_tokens.npy` in CWD):
+
+```bash
+uv run python -m llm.train --train owt_train_tokens.npy --valid owt_valid_tokens.npy --seq-len 512 --max-steps 20000
+```
+
+The trainer logs to Weights & Biases under project `owt-unet-transformer`, uses bfloat16, gradient accumulation, cosine learning rate schedules, spectral normalization on all linear layers, RoPE+ALiBi positional encoding, U-Net skip gating, sliding-window attention for deeper layers, and hybrid Muon+Adam optimization. It checkpoints every 2000 steps into `checkpoints/`.
+
 ## Testing
 
 Tests go in the `tests/` folder. The template includes a basic test to make sure everything works.
