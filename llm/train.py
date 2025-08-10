@@ -112,6 +112,11 @@ def train(cfg: TrainConfig) -> None:
 
     model, muon_opt, adam_opt = create_model_and_opt(cfg)
     model.to(device)
+    # Bake spectral norm parametrizations to avoid in-graph state updates with CUDA Graphs
+    try:
+        model.bake_spectral_norm()
+    except Exception:
+        pass
 
     # Compile model forward for speed
     if cfg.compile and hasattr(torch, "compile"):
@@ -208,7 +213,9 @@ def train(cfg: TrainConfig) -> None:
             y = y.to(device, non_blocking=True)
 
             with autocast(device_type=cfg.device, dtype=torch.bfloat16, enabled=cfg.bf16):
-                logits, entropy = model(x)
+                # Clone inputs to avoid cudagraphs aliasing across iterations
+                x_in = x.clone() if cfg.device == "cuda" and hasattr(torch, "compile") else x
+                logits, entropy = model(x_in)
                 # causal mask is implicit due to autoregressive labels; model uses causal inside attention
                 loss = criterion(logits.view(-1, logits.size(-1)), y.view(-1))
                 loss = loss / cfg.grad_accum_steps
@@ -360,7 +367,8 @@ def train(cfg: TrainConfig) -> None:
                     x = x.to(device, non_blocking=True)
                     y = y.to(device, non_blocking=True)
                     with autocast(device_type=cfg.device, dtype=torch.bfloat16, enabled=cfg.bf16):
-                        logits, _ = model(x)
+                        x_in = x.clone() if cfg.device == "cuda" and hasattr(torch, "compile") else x
+                        logits, _ = model(x_in)
                         loss = criterion(logits.view(-1, logits.size(-1)), y.view(-1))
                     val_loss += loss.item()
                     n_batches += 1

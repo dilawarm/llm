@@ -7,6 +7,7 @@ from typing import cast
 import torch
 import torch.nn.functional as F
 from torch import nn
+from torch.nn.utils import parametrize as nn_parametrize
 from torch.utils.checkpoint import checkpoint
 
 
@@ -419,6 +420,20 @@ class GatedUNetTransformer(nn.Module):
                     linear.weight.copy_(self.token_embedding.weight)
             except Exception:
                 linear.weight = self.token_embedding.weight
+
+    def bake_spectral_norm(self) -> None:
+        """
+        Remove spectral_norm parametrizations by baking them into weights.
+        This avoids in-graph spectral norm computations that can conflict with CUDA Graphs.
+        """
+        for module in self.modules():
+            if isinstance(module, SpectralScaledLinear):
+                base = getattr(module, "linear", None)
+                if base is not None:
+                    try:
+                        nn_parametrize.remove_parametrizations(base, "weight", leave_parametrized=True)
+                    except Exception:
+                        pass
 
 
 def generate_causal_mask(seq_len: int, device: torch.device) -> torch.Tensor:
