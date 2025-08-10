@@ -40,7 +40,6 @@ class TrainConfig:
     seq_len: int = 512
     batch_size_start: int = 96
     batch_size_after: int = 160
-    max_batch_size_cap: int | None = None
     grad_accum_steps: int = 2
     max_steps: int = 20000
     log_every: int = 20
@@ -61,13 +60,6 @@ class TrainConfig:
     bf16: bool = True
     compile: bool = True
     gpu_peak_flops_tflops: float = 989.0  # H100 ~ 989 TFLOPS BF16 theoretical (approx)
-    cuda_expandable_segments: bool = True
-    # wandb
-    wandb_project: str = "owt-unet-transformer"
-    wandb_name: str = "owt-unet-transformer"
-    wandb_suffix_timestamp: bool = True
-    # gradient checkpointing not used for this complex model
-    use_gradient_checkpointing: bool = False
 
 
 def linear_schedule(step: int, total: int, start: float, end: float) -> float:
@@ -113,27 +105,14 @@ def train(cfg: TrainConfig) -> None:
     device = torch.device(cfg.device)
 
     configure_torch_compile()
-    if cfg.cuda_expandable_segments:
-        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
     model, muon_opt, adam_opt = create_model_and_opt(cfg)
     model.to(device)
-    # Bake spectral norm parametrizations to avoid in-graph state updates with CUDA Graphs
-    try:
-        model.bake_spectral_norm()
-    except Exception:
-        pass
 
-    # Ensure checkpointing matches model default (enabled in model) for memory savings
-    try:
-        model.use_gradient_checkpointing = True
-    except Exception:
-        pass
-
-    # Compile model forward for speed with low overhead
+    # Compile model forward for speed
     if cfg.compile and hasattr(torch, "compile"):
         try:
-            compiled = torch.compile(model, mode="reduce-overhead", fullgraph=False, backend="inductor")
+            compiled = torch.compile(model, mode="max-autotune")
             model = cast(GatedUNetTransformer, compiled)
         except Exception:
             pass
@@ -144,30 +123,22 @@ def train(cfg: TrainConfig) -> None:
     train_loader = create_dataloader(cfg.train_path, batch_size=cfg.batch_size_start, packing=packing, num_workers=8)
     valid_loader = create_dataloader(cfg.valid_path, batch_size=cfg.batch_size_start, packing=packing, num_workers=4)
 
-    # Resolve W&B run name
-    run_name: str | None = None
-    if cfg.wandb_name:
-        ts = time.strftime("%Y%m%d_%H%M%S", time.gmtime()) if cfg.wandb_suffix_timestamp else ""
-        run_name = f"{cfg.wandb_name}{('_' + ts) if ts else ''}"
-
-    if os.environ.get("WANDB_DISABLED", "").lower() not in {"true", "1", "yes"}:
-        wandb.init(
-            project=cfg.wandb_project,
-            name=run_name,
-            config={
-                "seq_len": cfg.seq_len,
-                "batch_size_start": cfg.batch_size_start,
-                "batch_size_after": cfg.batch_size_after,
-                "grad_accum_steps": cfg.grad_accum_steps,
-                "dropout_start": cfg.dropout_start,
-                "dropout_end": cfg.dropout_end,
-                "temp_start": cfg.temp_start,
-                "temp_end": cfg.temp_end,
-                "muon_lr": cfg.muon_lr,
-                "adam_emb_lr": cfg.adam_emb_lr,
-                "adam_head_lr": cfg.adam_head_lr,
-            },
-        )
+    wandb.init(
+        project="owt-unet-transformer",
+        config={
+            "seq_len": cfg.seq_len,
+            "batch_size_start": cfg.batch_size_start,
+            "batch_size_after": cfg.batch_size_after,
+            "grad_accum_steps": cfg.grad_accum_steps,
+            "dropout_start": cfg.dropout_start,
+            "dropout_end": cfg.dropout_end,
+            "temp_start": cfg.temp_start,
+            "temp_end": cfg.temp_end,
+            "muon_lr": cfg.muon_lr,
+            "adam_emb_lr": cfg.adam_emb_lr,
+            "adam_head_lr": cfg.adam_head_lr,
+        },
+    )
 
     criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
 
@@ -184,8 +155,6 @@ def train(cfg: TrainConfig) -> None:
     while global_step < cfg.max_steps:
         # Dynamic batch size increase at half training
         current_bs = cfg.batch_size_after if global_step > (cfg.max_steps // 2) else cfg.batch_size_start
-        if cfg.max_batch_size_cap is not None:
-            current_bs = min(current_bs, cfg.max_batch_size_cap)
         if train_loader.batch_size != current_bs:
             train_loader = create_dataloader(cfg.train_path, batch_size=current_bs, packing=packing, num_workers=8)
             data_iter = iter(train_loader)
@@ -231,20 +200,10 @@ def train(cfg: TrainConfig) -> None:
                 skipped_for_nan = True
                 break
 
-            try:
-                if cfg.bf16:
-                    loss.backward()
-                else:
-                    scaler.scale(loss).backward()
-            except RuntimeError as e:
-                # Attempt recovery from OOM
-                if "out of memory" in str(e).lower():
-                    muon_opt.zero_grad(set_to_none=True)
-                    adam_opt.zero_grad(set_to_none=True)
-                    torch.cuda.empty_cache()
-                    skipped_for_nan = True
-                else:
-                    raise
+            if cfg.bf16:
+                loss.backward()
+            else:
+                scaler.scale(loss).backward()
 
         # Adaptive gradient clipping
         if not skipped_for_nan:
@@ -355,8 +314,6 @@ def train(cfg: TrainConfig) -> None:
                     "speed/mfu": mfu,
                     "grad/total_norm": total_norm,
                     "stability/skipped_for_nan": int(skipped_for_nan),
-                    "mem/allocated_gb": (torch.cuda.memory_allocated(device) / (1024**3)) if torch.cuda.is_available() and device.type == "cuda" else 0.0,
-                    "mem/reserved_gb": (torch.cuda.memory_reserved(device) / (1024**3)) if torch.cuda.is_available() and device.type == "cuda" else 0.0,
                 },
                 step=global_step,
             )
@@ -411,22 +368,7 @@ if __name__ == "__main__":
     parser.add_argument("--valid", type=str, default="training_data/owt_valid_tokens.npy")
     parser.add_argument("--seq-len", type=int, default=512)
     parser.add_argument("--max-steps", type=int, default=20000)
-    parser.add_argument("--wandb-project", type=str, default="owt-unet-transformer")
-    parser.add_argument("--wandb-name", type=str, default="owt-unet-transformer")
-    parser.add_argument("--no-wandb-timestamp", action="store_true", help="Disable timestamp suffix on W&B run name")
-    parser.add_argument("--disable-wandb", action="store_true", help="Disable Weights & Biases logging")
     args = parser.parse_args()
 
-    if args.disable_wandb:
-        os.environ["WANDB_DISABLED"] = "true"
-
-    cfg = TrainConfig(
-        train_path=args.train,
-        valid_path=args.valid,
-        seq_len=args.seq_len,
-        max_steps=args.max_steps,
-        wandb_project=args.wandb_project,
-        wandb_name=args.wandb_name,
-        wandb_suffix_timestamp=not args.no_wandb_timestamp,
-    )
+    cfg = TrainConfig(train_path=args.train, valid_path=args.valid, seq_len=args.seq_len, max_steps=args.max_steps)
     train(cfg)

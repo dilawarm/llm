@@ -7,8 +7,7 @@ from typing import cast
 import torch
 import torch.nn.functional as F
 from torch import nn
-from torch.nn.utils import parametrize as nn_parametrize
-from torch.utils.checkpoint import checkpoint  # noqa: F401 (will be unused if GC disabled)
+from torch.utils.checkpoint import checkpoint
 
 
 def rms_norm(x: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
@@ -239,9 +238,10 @@ class Attention(nn.Module):
             sigma = self.sigma.clamp(min=0.5, max=2.0)
             scores = scores / sigma
 
-        # Apply attention temperature (annealed externally) without .item() to avoid graph breaks
-        temp = self.attn_temp.clamp(min=0.8, max=1.4)
-        scores = scores / temp
+        # Apply attention temperature (annealed externally)
+        # Use a detached scalar to avoid confusing mypy about callability
+        temp_val = float(self.attn_temp.clamp(min=0.8, max=1.4).item())
+        scores = scores / temp_val
 
         attn = F.softmax(scores, dim=-1)
         # Compute average entropy for monitoring
@@ -318,7 +318,6 @@ class GatedUNetTransformer(nn.Module):
         self.max_seq_len = max_seq_len
         self.num_layers = num_layers
         self.num_heads = num_heads
-        # Enable gradient checkpointing by default for GPU memory savings
         self.use_gradient_checkpointing = True
 
         # Token embedding and LM head tied
@@ -379,14 +378,13 @@ class GatedUNetTransformer(nn.Module):
         attn_entropies: list[torch.Tensor] = []
 
         for i in range(16):
-            # To avoid CPU metadata mismatch issues in tests, only checkpoint when on CUDA
-            if self.training and self.use_gradient_checkpointing and x.is_cuda:
+            if self.training and self.use_gradient_checkpointing:
 
-                def run_block(inp: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-                    out, ent = self.block_list[i](inp, attn_mask)
+                def run_block(inp: torch.Tensor, mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+                    out, ent = self.block_list[i](inp, mask)
                     return out, ent
 
-                x, entropy = torch.utils.checkpoint.checkpoint(run_block, x, use_reentrant=False, preserve_rng_state=False)
+                x, entropy = checkpoint(run_block, x, attn_mask, use_reentrant=True)
             else:
                 x, entropy = self.block_list[i](x, attn_mask)
             attn_entropies.append(entropy)
@@ -420,20 +418,6 @@ class GatedUNetTransformer(nn.Module):
                     linear.weight.copy_(self.token_embedding.weight)
             except Exception:
                 linear.weight = self.token_embedding.weight
-
-    def bake_spectral_norm(self) -> None:
-        """
-        Remove spectral_norm parametrizations by baking them into weights.
-        This avoids in-graph spectral norm computations that can conflict with CUDA Graphs.
-        """
-        for module in self.modules():
-            if isinstance(module, SpectralScaledLinear):
-                base = getattr(module, "linear", None)
-                if base is not None:
-                    try:
-                        nn_parametrize.remove_parametrizations(base, "weight", leave_parametrized=True)
-                    except Exception:
-                        pass
 
 
 def generate_causal_mask(seq_len: int, device: torch.device) -> torch.Tensor:
