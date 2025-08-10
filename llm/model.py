@@ -286,15 +286,22 @@ class TransformerBlock(nn.Module):
     def set_attention_temperature(self, t: float) -> None:
         self.attn.set_attention_temperature(t)
 
-    def forward(self, x: torch.Tensor, attn_mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+    def forward_attn(self, x: torch.Tensor, attn_mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
         residual = x
         x_norm = self.attn_norm(x)
         attn_out, entropy = self.attn(x_norm, attn_mask)
         x = residual + self.dropout(attn_out)
+        return x, entropy
 
+    def forward_ffn(self, x: torch.Tensor) -> torch.Tensor:
         residual = x
         x_norm = self.ffn_norm(x)
         x = residual + self.dropout(self.ffn(x_norm))
+        return x
+
+    def forward(self, x: torch.Tensor, attn_mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+        x, entropy = self.forward_attn(x, attn_mask)
+        x = self.forward_ffn(x)
         return x, entropy
 
 
@@ -401,10 +408,10 @@ class GatedUNetTransformer(nn.Module):
             # Multi-scale injections at 10 and 12 (0-indexed layers: 9 and 11)
             if i == 9:  # layer 10 receives from layer 6
                 gate = torch.sigmoid(self.ms_gate_6_10)
-                x = x + hidden_states[5] * gate
+                x = x + (hidden_states[5] * gate).clone()
             if i == 11:  # layer 12 receives from layer 4
                 gate = torch.sigmoid(self.ms_gate_4_12)
-                x = x + hidden_states[3] * gate
+                x = x + (hidden_states[3] * gate).clone()
 
         # U-Net reverse blending from layers 8..1 into 16..9
         for j in range(8):
