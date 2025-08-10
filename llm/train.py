@@ -112,6 +112,9 @@ def train(cfg: TrainConfig) -> None:
     # Compile model forward for speed
     if cfg.compile and hasattr(torch, "compile"):
         try:
+            # Help cudagraphs avoid alias reuse between invocations
+            if cfg.device == "cuda" and hasattr(torch._C, "_cuda_mark_cudagraph_step_begin"):
+                torch._C._cuda_mark_cudagraph_step_begin()
             compiled = torch.compile(model, mode="max-autotune")
             model = cast(GatedUNetTransformer, compiled)
         except Exception:

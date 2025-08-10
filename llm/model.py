@@ -42,7 +42,8 @@ class SpectralScaledLinear(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = cast(torch.Tensor, self.linear(x))
-        return out * self.scale
+        # Avoid CUDAGraphs overwrite errors under torch.compile by breaking aliasing
+        return out.clone() * self.scale
 
 
 class RoPE(nn.Module):
