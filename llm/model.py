@@ -8,7 +8,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 from torch.nn.utils import parametrize as nn_parametrize
-from torch.utils.checkpoint import checkpoint
+from torch.utils.checkpoint import checkpoint  # noqa: F401 (will be unused if GC disabled)
 
 
 def rms_norm(x: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
@@ -218,9 +218,10 @@ class Attention(nn.Module):
         # Apply ALiBi distance bias
         scores = scores + self.alibi(seqlen, x.device)
 
-        # Causal mask (bool to avoid dtype drift in checkpoint recompute)
-        causal_bool = torch.triu(torch.ones((seqlen, seqlen), dtype=torch.bool, device=x.device), diagonal=1)
-        scores = scores.masked_fill(causal_bool.view(1, 1, seqlen, seqlen), float("-inf"))
+        # Causal mask
+        causal = torch.full((seqlen, seqlen), float("-inf"), device=x.device)
+        causal_triu = torch.triu(causal, diagonal=1).view(1, 1, seqlen, seqlen)
+        scores = scores + causal_triu
 
         # Sliding window attention for deeper layers
         if self.window_size is not None and self.window_size < seqlen:
@@ -230,10 +231,7 @@ class Attention(nn.Module):
             scores = scores.masked_fill(local_mask.unsqueeze(0).unsqueeze(0), float("-inf"))
 
         if attn_mask is not None:
-            if attn_mask.dtype == torch.bool:
-                scores = scores.masked_fill(attn_mask, float("-inf"))
-            else:
-                scores = scores + attn_mask
+            scores = scores + attn_mask  # mask should be -inf where masked
 
         # Sigma reparameterization on logits
         if self.sigma is not None:
@@ -286,22 +284,15 @@ class TransformerBlock(nn.Module):
     def set_attention_temperature(self, t: float) -> None:
         self.attn.set_attention_temperature(t)
 
-    def forward_attn(self, x: torch.Tensor, attn_mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+    def forward(self, x: torch.Tensor, attn_mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
         residual = x
         x_norm = self.attn_norm(x)
         attn_out, entropy = self.attn(x_norm, attn_mask)
         x = residual + self.dropout(attn_out)
-        return x, entropy
 
-    def forward_ffn(self, x: torch.Tensor) -> torch.Tensor:
         residual = x
         x_norm = self.ffn_norm(x)
         x = residual + self.dropout(self.ffn(x_norm))
-        return x
-
-    def forward(self, x: torch.Tensor, attn_mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
-        x, entropy = self.forward_attn(x, attn_mask)
-        x = self.forward_ffn(x)
         return x, entropy
 
 
@@ -327,7 +318,7 @@ class GatedUNetTransformer(nn.Module):
         self.max_seq_len = max_seq_len
         self.num_layers = num_layers
         self.num_heads = num_heads
-        # Keep off by default; trainer will enable on CUDA. Prevents CPU test issues.
+        # Gradient checkpointing is disabled: complex model performs better without it
         self.use_gradient_checkpointing = False
 
         # Token embedding and LM head tied
@@ -388,30 +379,18 @@ class GatedUNetTransformer(nn.Module):
         attn_entropies: list[torch.Tensor] = []
 
         for i in range(16):
-            if self.training and self.use_gradient_checkpointing:
-                # Only checkpoint the activations path; exclude auxiliary entropy from graph
-                def run_block_x(inp: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:
-                    out_pair = self.block_list[i](inp, mask)
-                    out = cast(torch.Tensor, out_pair[0])
-                    return out
-
-                with torch.utils.checkpoint.set_checkpoint_debug_enabled(False):
-                    # Do not preserve RNG state; pass mask explicitly as None to avoid metadata drift
-                    x = checkpoint(run_block_x, x, None, use_reentrant=False, preserve_rng_state=False)
-                # Provide a placeholder entropy for logging; avoid graph involvement
-                entropy = torch.zeros((), device=x.device, dtype=torch.float32)
-            else:
-                x, entropy = self.block_list[i](x, attn_mask)
+            # No gradient checkpointing
+            x, entropy = self.block_list[i](x, attn_mask)
             attn_entropies.append(entropy)
             if i < 8:
                 hidden_states.append(x)
             # Multi-scale injections at 10 and 12 (0-indexed layers: 9 and 11)
             if i == 9:  # layer 10 receives from layer 6
                 gate = torch.sigmoid(self.ms_gate_6_10)
-                x = x + (hidden_states[5] * gate).clone()
+                x = x + hidden_states[5] * gate
             if i == 11:  # layer 12 receives from layer 4
                 gate = torch.sigmoid(self.ms_gate_4_12)
-                x = x + (hidden_states[3] * gate).clone()
+                x = x + hidden_states[3] * gate
 
         # U-Net reverse blending from layers 8..1 into 16..9
         for j in range(8):
