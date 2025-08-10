@@ -29,8 +29,17 @@ def configure_torch_compile() -> None:
         config.coordinate_descent_tuning = True
         config.coordinate_descent_check_all_directions = True
         config.epilogue_fusion = False
+        # Avoid CUDA graphs pool issues by disabling cudagraph trees
+        if hasattr(config, "cudagraph_trees"):
+            config.cudagraph_trees = False
     except Exception:
         pass
+    # Reduce graph breaks on scalar extracts
+    if hasattr(torch, "_dynamo") and hasattr(torch._dynamo, "config"):
+        try:
+            torch._dynamo.config.capture_scalar_outputs = True
+        except Exception:
+            pass
 
 
 @dataclass
@@ -135,15 +144,11 @@ def train(cfg: TrainConfig) -> None:
         except Exception:
             pass
 
-    # Compile model forward for speed
+    # Compile model forward for speed (cudagraphs disabled in config)
     if cfg.compile and hasattr(torch, "compile"):
         try:
             compiled = torch.compile(model, mode="max-autotune", fullgraph=False, backend="inductor")
             model = cast(GatedUNetTransformer, compiled)
-            # First invocation must be in same block to satisfy cudagraphs requirements
-            dummy = torch.zeros((1, cfg.seq_len), dtype=torch.long, device=device)
-            with torch.no_grad():
-                _ = model(dummy)
         except Exception:
             pass
 
@@ -214,12 +219,6 @@ def train(cfg: TrainConfig) -> None:
         tokens_iter = 0
 
         for micro in range(cfg.grad_accum_steps):
-            # Mark the beginning of a new iteration for CUDA Graphs when compiled
-            try:
-                if cfg.device == "cuda" and hasattr(torch.compiler, "cudagraph_mark_step_begin"):
-                    torch.compiler.cudagraph_mark_step_begin()  # type: ignore[no-untyped-call]
-            except Exception:
-                pass
             try:
                 x, y = next(data_iter)
             except StopIteration:
@@ -230,9 +229,7 @@ def train(cfg: TrainConfig) -> None:
             y = y.to(device, non_blocking=True)
 
             with autocast(device_type=cfg.device, dtype=torch.bfloat16, enabled=cfg.bf16):
-                # Clone inputs to avoid cudagraphs aliasing across iterations
-                x_in = x.clone() if cfg.device == "cuda" and hasattr(torch, "compile") else x
-                logits, entropy = model(x_in)
+                logits, entropy = model(x)
                 # causal mask is implicit due to autoregressive labels; model uses causal inside attention
                 loss = criterion(logits.view(-1, logits.size(-1)), y.view(-1))
                 loss = loss / cfg.grad_accum_steps
