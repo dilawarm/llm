@@ -64,6 +64,8 @@ class TrainConfig:
     wandb_project: str = "owt-unet-transformer"
     wandb_name: str = "owt-unet-transformer"
     wandb_suffix_timestamp: bool = True
+    # gradient checkpointing control
+    use_gradient_checkpointing: bool | None = None  # None => auto: enable on CUDA only
 
 
 def linear_schedule(step: int, total: int, start: float, end: float) -> float:
@@ -117,6 +119,21 @@ def train(cfg: TrainConfig) -> None:
         model.bake_spectral_norm()
     except Exception:
         pass
+
+    # Enable gradient checkpointing only on CUDA unless explicitly overridden
+    auto_gc = cfg.use_gradient_checkpointing is None and device.type == "cuda"
+    force_gc = cfg.use_gradient_checkpointing is True
+    disable_gc = cfg.use_gradient_checkpointing is False
+    if force_gc or auto_gc:
+        try:
+            model.use_gradient_checkpointing = True
+        except Exception:
+            pass
+    if disable_gc:
+        try:
+            model.use_gradient_checkpointing = False
+        except Exception:
+            pass
 
     # Compile model forward for speed
     if cfg.compile and hasattr(torch, "compile"):
