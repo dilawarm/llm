@@ -218,10 +218,9 @@ class Attention(nn.Module):
         # Apply ALiBi distance bias
         scores = scores + self.alibi(seqlen, x.device)
 
-        # Causal mask
-        causal = torch.full((seqlen, seqlen), float("-inf"), device=x.device)
-        causal_triu = torch.triu(causal, diagonal=1).view(1, 1, seqlen, seqlen)
-        scores = scores + causal_triu
+        # Causal mask (bool to avoid dtype drift in checkpoint recompute)
+        causal_bool = torch.triu(torch.ones((seqlen, seqlen), dtype=torch.bool, device=x.device), diagonal=1)
+        scores = scores.masked_fill(causal_bool.view(1, 1, seqlen, seqlen), float("-inf"))
 
         # Sliding window attention for deeper layers
         if self.window_size is not None and self.window_size < seqlen:
@@ -231,7 +230,10 @@ class Attention(nn.Module):
             scores = scores.masked_fill(local_mask.unsqueeze(0).unsqueeze(0), float("-inf"))
 
         if attn_mask is not None:
-            scores = scores + attn_mask  # mask should be -inf where masked
+            if attn_mask.dtype == torch.bool:
+                scores = scores.masked_fill(attn_mask, float("-inf"))
+            else:
+                scores = scores + attn_mask
 
         # Sigma reparameterization on logits
         if self.sigma is not None:
@@ -387,7 +389,8 @@ class GatedUNetTransformer(nn.Module):
                     return out
 
                 with torch.utils.checkpoint.set_checkpoint_debug_enabled(False):
-                    x = checkpoint(run_block_x, x, attn_mask, use_reentrant=False)
+                    # Do not preserve RNG state; pass mask explicitly as None to avoid metadata drift
+                    x = checkpoint(run_block_x, x, None, use_reentrant=False, preserve_rng_state=False)
                 # Provide a placeholder entropy for logging; avoid graph involvement
                 entropy = torch.zeros((), device=x.device, dtype=torch.float32)
             else:
