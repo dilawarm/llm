@@ -40,6 +40,7 @@ class TrainConfig:
     seq_len: int = 512
     batch_size_start: int = 96
     batch_size_after: int = 160
+    max_batch_size_cap: int | None = None
     grad_accum_steps: int = 2
     max_steps: int = 20000
     log_every: int = 20
@@ -60,6 +61,7 @@ class TrainConfig:
     bf16: bool = True
     compile: bool = True
     gpu_peak_flops_tflops: float = 989.0  # H100 ~ 989 TFLOPS BF16 theoretical (approx)
+    cuda_expandable_segments: bool = True
     # wandb
     wandb_project: str = "owt-unet-transformer"
     wandb_name: str = "owt-unet-transformer"
@@ -111,6 +113,8 @@ def train(cfg: TrainConfig) -> None:
     device = torch.device(cfg.device)
 
     configure_torch_compile()
+    if cfg.cuda_expandable_segments:
+        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
     model, muon_opt, adam_opt = create_model_and_opt(cfg)
     model.to(device)
@@ -120,9 +124,9 @@ def train(cfg: TrainConfig) -> None:
     except Exception:
         pass
 
-    # Ensure checkpointing is off
+    # Ensure checkpointing matches model default (enabled in model) for memory savings
     try:
-        model.use_gradient_checkpointing = False
+        model.use_gradient_checkpointing = True
     except Exception:
         pass
 
@@ -180,6 +184,8 @@ def train(cfg: TrainConfig) -> None:
     while global_step < cfg.max_steps:
         # Dynamic batch size increase at half training
         current_bs = cfg.batch_size_after if global_step > (cfg.max_steps // 2) else cfg.batch_size_start
+        if cfg.max_batch_size_cap is not None:
+            current_bs = min(current_bs, cfg.max_batch_size_cap)
         if train_loader.batch_size != current_bs:
             train_loader = create_dataloader(cfg.train_path, batch_size=current_bs, packing=packing, num_workers=8)
             data_iter = iter(train_loader)
@@ -225,10 +231,20 @@ def train(cfg: TrainConfig) -> None:
                 skipped_for_nan = True
                 break
 
-            if cfg.bf16:
-                loss.backward()
-            else:
-                scaler.scale(loss).backward()
+            try:
+                if cfg.bf16:
+                    loss.backward()
+                else:
+                    scaler.scale(loss).backward()
+            except RuntimeError as e:
+                # Attempt recovery from OOM
+                if "out of memory" in str(e).lower():
+                    muon_opt.zero_grad(set_to_none=True)
+                    adam_opt.zero_grad(set_to_none=True)
+                    torch.cuda.empty_cache()
+                    skipped_for_nan = True
+                else:
+                    raise
 
         # Adaptive gradient clipping
         if not skipped_for_nan:
@@ -339,6 +355,8 @@ def train(cfg: TrainConfig) -> None:
                     "speed/mfu": mfu,
                     "grad/total_norm": total_norm,
                     "stability/skipped_for_nan": int(skipped_for_nan),
+                    "mem/allocated_gb": (torch.cuda.memory_allocated(device) / (1024**3)) if torch.cuda.is_available() and device.type == "cuda" else 0.0,
+                    "mem/reserved_gb": (torch.cuda.memory_reserved(device) / (1024**3)) if torch.cuda.is_available() and device.type == "cuda" else 0.0,
                 },
                 step=global_step,
             )

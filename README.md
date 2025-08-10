@@ -96,10 +96,22 @@ docker run --rm llm uv run make test
 Example run (expects `owt_train_tokens.npy` and `owt_valid_tokens.npy` in CWD):
 
 ```bash
-uv run python -m llm.train --train owt_train_tokens.npy --valid owt_valid_tokens.npy --seq-len 512 --max-steps 20000
+UV_PYTHON=3.13 \
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:true \
+CUDA_LAUNCH_BLOCKING=1 \
+uv run python -m llm.train \
+  --train training_data/owt_train_tokens.npy \
+  --valid training_data/owt_valid_tokens.npy \
+  --seq-len 512 \
+  --max-steps 20000
 ```
 
 The trainer logs to Weights & Biases under project `owt-unet-transformer`, uses bfloat16, gradient accumulation, cosine learning rate schedules, spectral normalization on all linear layers, RoPE+ALiBi positional encoding, U-Net skip gating, sliding-window attention for deeper layers, and hybrid Muon+Adam optimization. It checkpoints every 2000 steps into `checkpoints/`.
+
+Tips for large GPUs (e.g., H100 94GB):
+- Set `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` to reduce fragmentation.
+- Start with `--batch-size 96` and increase later with `--batch-size-after` or cap via `--max-batch-size`.
+- Gradient checkpointing is enabled by default for memory savings.
 
 ## Testing
 
