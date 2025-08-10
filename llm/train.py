@@ -29,7 +29,6 @@ def configure_torch_compile() -> None:
         config.coordinate_descent_tuning = True
         config.coordinate_descent_check_all_directions = True
         config.epilogue_fusion = False
-        # Leave cudagraphs at defaults; reduce-overhead mode won't use them.
     except Exception:
         pass
 
@@ -354,19 +353,13 @@ def train(cfg: TrainConfig) -> None:
             with torch.no_grad():
                 for _ in range(40):  # limit validation batches for speed
                     try:
-                        if cfg.device == "cuda" and hasattr(torch.compiler, "cudagraph_mark_step_begin"):
-                            torch.compiler.cudagraph_mark_step_begin()  # type: ignore[no-untyped-call]
-                    except Exception:
-                        pass
-                    try:
                         x, y = next(iter(valid_loader))
                     except StopIteration:
                         break
                     x = x.to(device, non_blocking=True)
                     y = y.to(device, non_blocking=True)
                     with autocast(device_type=cfg.device, dtype=torch.bfloat16, enabled=cfg.bf16):
-                        x_in = x.clone() if cfg.device == "cuda" and hasattr(torch, "compile") else x
-                        logits, _ = model(x_in)
+                        logits, _ = model(x)
                         loss = criterion(logits.view(-1, logits.size(-1)), y.view(-1))
                     val_loss += loss.item()
                     n_batches += 1
