@@ -135,7 +135,7 @@ class MLPBlock(nn.Module):
         self.w1 = SpectralScaledLinear(hidden_size, ffn_hidden_size, bias=True)
         self.w2 = SpectralScaledLinear(ffn_hidden_size, hidden_size, bias=True)
         self.act = SquaredReLUTempered() if tempered else SquaredReLU()
-        self.dropout = nn.Dropout(0.1)
+        self.dropout = nn.Dropout(0.0)
 
     def set_dropout(self, p: float) -> None:
         self.dropout.p = p
@@ -174,7 +174,7 @@ class Attention(nn.Module):
         self.v_proj = SpectralScaledLinear(hidden_size, hidden_size, bias=False)
         self.out_proj = SpectralScaledLinear(hidden_size, hidden_size, bias=False)
 
-        self.dropout = nn.Dropout(0.1)
+        self.dropout = nn.Dropout(0.0)
 
         # Learned per-layer attention temperature (annealed externally)
         self.attn_temp: torch.Tensor
@@ -216,17 +216,16 @@ class Attention(nn.Module):
         # Apply ALiBi distance bias
         scores = scores + self.alibi(seqlen, x.device)
 
-        # Causal mask
-        causal = torch.full((seqlen, seqlen), float("-inf"), device=x.device)
-        causal_triu = torch.triu(causal, diagonal=1).view(1, 1, seqlen, seqlen)
-        scores = scores + causal_triu
+        # Causal mask (use large negative constant to avoid NaN propagation from -inf)
+        causal = torch.triu(torch.ones(seqlen, seqlen, device=x.device), diagonal=1)
+        scores = scores.masked_fill(causal.view(1, 1, seqlen, seqlen).bool(), -1e9)
 
         # Sliding window attention for deeper layers
         if self.window_size is not None and self.window_size < seqlen:
             idxs = torch.arange(seqlen, device=x.device)
             dist = idxs.view(-1, 1) - idxs.view(1, -1)
             local_mask = dist.abs() > self.window_size
-            scores = scores.masked_fill(local_mask.unsqueeze(0).unsqueeze(0), float("-inf"))
+            scores = scores.masked_fill(local_mask.unsqueeze(0).unsqueeze(0), -1e9)
 
         if attn_mask is not None:
             scores = scores + attn_mask  # mask should be -inf where masked
@@ -240,7 +239,9 @@ class Attention(nn.Module):
         # Apply attention temperature (annealed externally) without graph-breaking .item()
         scores = scores / self.attn_temp.clamp(min=0.8, max=1.4)
 
-        attn = F.softmax(scores, dim=-1)
+        # Numerically stable softmax
+        max_scores = torch.nan_to_num(scores, nan=0.0, neginf=0.0, posinf=0.0).amax(dim=-1, keepdim=True)
+        attn = F.softmax(scores - max_scores, dim=-1)
         # Compute average entropy for monitoring
         with torch.no_grad():
             logp = scores.log_softmax(-1)
@@ -271,7 +272,7 @@ class TransformerBlock(nn.Module):
         self.attn_norm = RMSNorm(hidden_size)
         self.ffn = MLPBlock(hidden_size, ffn_hidden_size, tempered=tempered_ffn)
         self.ffn_norm = RMSNorm(hidden_size)
-        self.dropout = nn.Dropout(0.1)
+        self.dropout = nn.Dropout(0.0)
 
     def set_dropout(self, p: float) -> None:
         self.dropout.p = p
@@ -346,10 +347,12 @@ class GatedUNetTransformer(nn.Module):
         self.blocks = nn.ModuleList(blocks)
 
         # U-Net learned gates for skip connections (1-8 -> 16-9)
-        self.gates = nn.ParameterList([nn.Parameter(torch.zeros(hidden_size)) for _ in range(8)])
+        # Initialize negative so initial contribution is small (sigmoid(-4) ~ 0.018)
+        init_gate = -4.0
+        self.gates = nn.ParameterList([nn.Parameter(torch.full((hidden_size,), init_gate)) for _ in range(8)])
         # Multi-scale connections (4->12, 6->10)
-        self.ms_gate_4_12 = nn.Parameter(torch.zeros(hidden_size))
-        self.ms_gate_6_10 = nn.Parameter(torch.zeros(hidden_size))
+        self.ms_gate_4_12 = nn.Parameter(torch.full((hidden_size,), init_gate))
+        self.ms_gate_6_10 = nn.Parameter(torch.full((hidden_size,), init_gate))
 
         self.final_norm = RMSNorm(hidden_size)
         self.lm_head = SpectralScaledLinear(hidden_size, self.vocab_size, bias=False)
@@ -407,6 +410,36 @@ class GatedUNetTransformer(nn.Module):
                     linear.weight.copy_(self.token_embedding.weight)
             except Exception:
                 linear.weight = self.token_embedding.weight
+
+    def resize_vocab(self, new_vocab_size: int) -> None:
+        """
+        Resize token embedding and LM head to match data vocab.
+        Copies overlapping weights to preserve initialization quality.
+        """
+        if new_vocab_size == self.vocab_size:
+            return
+        old_vocab = self.vocab_size
+        old_embed = self.token_embedding
+        old_head = self.lm_head
+
+        # New embedding
+        new_embed = nn.Embedding(new_vocab_size, self.hidden_size)
+        with torch.no_grad():
+            num_copy = min(old_vocab, new_vocab_size)
+            new_embed.weight[:num_copy].copy_(old_embed.weight[:num_copy])
+        self.token_embedding = new_embed
+
+        # New head
+        new_head = SpectralScaledLinear(self.hidden_size, new_vocab_size, bias=False)
+        # Access underlying linear weight tensor safely
+        old_linear = getattr(old_head, "linear", None)
+        new_linear = getattr(new_head, "linear", None)
+        if isinstance(old_linear, nn.Linear) and isinstance(new_linear, nn.Linear):
+            with torch.no_grad():
+                num_copy = min(old_vocab, new_vocab_size)
+                new_linear.weight[:num_copy].copy_(old_linear.weight[:num_copy])
+        self.lm_head = new_head
+        self.vocab_size = new_vocab_size
 
 
 def generate_causal_mask(seq_len: int, device: torch.device) -> torch.Tensor:
