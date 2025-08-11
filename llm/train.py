@@ -267,8 +267,10 @@ def train(cfg: TrainConfig) -> None:
             if cfg.bf16:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
             else:
+                # Only unscale once per optimizer per update
                 scaler.unscale_(muon_opt)
-                scaler.unscale_(adam_opt)
+                if adam_opt is not muon_opt:
+                    scaler.unscale_(adam_opt)
                 torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
 
         # NaN detection (grads and loss)
