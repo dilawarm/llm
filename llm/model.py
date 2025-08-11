@@ -237,10 +237,8 @@ class Attention(nn.Module):
             sigma = self.sigma.clamp(min=0.5, max=2.0)
             scores = scores / sigma
 
-        # Apply attention temperature (annealed externally)
-        # Use a detached scalar to avoid confusing mypy about callability
-        temp_val = float(self.attn_temp.clamp(min=0.8, max=1.4).item())
-        scores = scores / temp_val
+        # Apply attention temperature (annealed externally) without graph-breaking .item()
+        scores = scores / self.attn_temp.clamp(min=0.8, max=1.4)
 
         attn = F.softmax(scores, dim=-1)
         # Compute average entropy for monitoring

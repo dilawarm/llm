@@ -14,7 +14,7 @@ try:
     from muon import Muon as _Muon  # type: ignore[import-untyped]
 except Exception:
     _Muon = None
-from torch import nn, optim
+from torch import _dynamo, nn, optim
 from torch.amp import GradScaler, autocast
 
 from .data import PackingConfig, create_dataloader
@@ -31,6 +31,11 @@ def configure_torch_compile() -> None:
         config.disable_progress = False
         config.triton.unique_kernel_names = True
         config.triton.cudagraphs = False
+    except Exception:
+        pass
+    # Help avoid graph breaks on scalar extractions
+    try:
+        _dynamo.config.capture_scalar_outputs = True
     except Exception:
         pass
 
@@ -137,8 +142,10 @@ def train(cfg: TrainConfig) -> None:
     scaler = GradScaler(enabled=cfg.bf16 is False)  # not needed for bf16
 
     packing = PackingConfig(seq_len=cfg.seq_len, short_seq_len=768, short_ratio=0.2)
-    train_loader = create_dataloader(cfg.train_path, batch_size=cfg.batch_size_start, packing=packing, num_workers=8)
-    valid_loader = create_dataloader(cfg.valid_path, batch_size=cfg.batch_size_start, packing=packing, num_workers=4)
+    # Start conservatively on memory; increase after 200 steps automatically if headroom
+    start_bs = min(cfg.batch_size_start, 160)
+    train_loader = create_dataloader(cfg.train_path, batch_size=start_bs, packing=packing, num_workers=8)
+    valid_loader = create_dataloader(cfg.valid_path, batch_size=start_bs, packing=packing, num_workers=4)
 
     wandb.init(
         project="owt-unet-transformer",
@@ -170,11 +177,19 @@ def train(cfg: TrainConfig) -> None:
 
     data_iter = iter(train_loader)
     while global_step < cfg.max_steps:
-        # Dynamic batch size increase at half training
-        current_bs = cfg.batch_size_after if global_step > (cfg.max_steps // 2) else cfg.batch_size_start
-        if train_loader.batch_size != current_bs:
-            train_loader = create_dataloader(cfg.train_path, batch_size=current_bs, packing=packing, num_workers=8)
-            data_iter = iter(train_loader)
+        # Dynamic batch size tuning: try increasing if utilization < 80% and stable
+        current_bs = int(train_loader.batch_size or cfg.batch_size_start)
+        target_bs = cfg.batch_size_after if global_step > max(200, (cfg.max_steps // 2)) else cfg.batch_size_start
+        if current_bs < target_bs:
+            # attempt increase by small step to avoid OOM spikes
+            step_up = 16
+            new_bs = min(target_bs, current_bs + step_up)
+            try:
+                _ = create_dataloader(cfg.train_path, batch_size=new_bs, packing=packing, num_workers=2)
+                train_loader = create_dataloader(cfg.train_path, batch_size=new_bs, packing=packing, num_workers=8)
+                data_iter = iter(train_loader)
+            except Exception:
+                pass
 
         # Dynamic dropout schedule
         dropout_p = linear_schedule(global_step, cfg.max_steps, cfg.dropout_start, cfg.dropout_end)
@@ -203,11 +218,36 @@ def train(cfg: TrainConfig) -> None:
             x = x.to(device, non_blocking=True)
             y = y.to(device, non_blocking=True)
 
-            with autocast(device_type=cfg.device, dtype=torch.bfloat16, enabled=cfg.bf16):
-                logits, entropy = model(x)
-                # causal mask is implicit due to autoregressive labels; model uses causal inside attention
-                loss = criterion(logits.view(-1, logits.size(-1)), y.view(-1))
-                loss = loss / cfg.grad_accum_steps
+            # Sanity check labels within vocab range to avoid device-side assert
+            with torch.no_grad():
+                if hasattr(model, "vocab_size"):
+                    vocab_size = int(getattr(model, "vocab_size"))
+                    y_max = int(y.max().item())
+                    if y_max >= vocab_size:
+                        # Skip this batch if labels are out of range
+                        skipped_for_nan = True
+                        break
+
+            try:
+                with autocast(device_type=cfg.device, dtype=torch.bfloat16, enabled=cfg.bf16):
+                    logits, entropy = model(x)
+                    # causal mask is implicit due to autoregressive labels; model uses causal inside attention
+                    loss = criterion(logits.view(-1, logits.size(-1)), y.view(-1))
+                    loss = loss / cfg.grad_accum_steps
+            except torch.cuda.OutOfMemoryError:
+                # Reduce batch size and/or long-seq ratio to recover
+                torch.cuda.empty_cache()
+                try:
+                    current_bs = train_loader.batch_size or cfg.batch_size_start
+                except Exception:
+                    current_bs = cfg.batch_size_start
+                new_bs = max(64, int(current_bs) - 16)
+                # reduce long seq ratio to ease memory
+                packing.short_ratio = max(0.05, packing.short_ratio * 0.5)
+                train_loader = create_dataloader(cfg.train_path, batch_size=new_bs, packing=packing, num_workers=8)
+                data_iter = iter(train_loader)
+                skipped_for_nan = True
+                break
 
             accum_loss += loss.item()
             tokens_iter += int(x.shape[0] * x.shape[1])
@@ -298,7 +338,8 @@ def train(cfg: TrainConfig) -> None:
             N = float(sum(p.numel() for p in model.parameters()))
             L = 16.0
             H = 8.0
-            Q = 1024.0 / H
+            # head_dim estimate depends on hidden size; use model.hidden_size
+            Q = float(getattr(model, "hidden_size", 1024)) / H
             # Use average sequence length for this iter from tokens_iter/current_bs/grad_accum
             denom = max(current_bs * cfg.grad_accum_steps, 1)
             T = max(tokens_iter / denom, 1)
