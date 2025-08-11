@@ -16,7 +16,7 @@ def _rand_batch(vocab: int = 128, seq: int = 32, batch: int = 2) -> tuple[torch.
 
 
 def test_model_loss_is_finite_and_positive_cpu() -> None:
-    device = torch.device("cpu")
+    device = torch.device("cuda")
     model = GatedUNetTransformer(num_layers=16, num_heads=8, hidden_size=256, ffn_hidden_size=512, max_seq_len=64)
     model.resize_vocab(128)
     model.to(device)
@@ -31,7 +31,7 @@ def test_model_loss_is_finite_and_positive_cpu() -> None:
 
 
 def test_grads_nonzero_for_key_params_cpu() -> None:
-    device = torch.device("cpu")
+    device = torch.device("cuda")
     model = GatedUNetTransformer(num_layers=16, num_heads=8, hidden_size=256, ffn_hidden_size=512, max_seq_len=64)
     model.resize_vocab(128)
     model.to(device)

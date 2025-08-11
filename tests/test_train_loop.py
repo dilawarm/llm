@@ -70,7 +70,7 @@ def test_train_one_step_cpu_fast() -> None:
             log_every=1,
             val_every=100,
             save_every=1000,
-            device="cpu",
+            device="cuda",
             bf16=False,
             compile=False,
         )

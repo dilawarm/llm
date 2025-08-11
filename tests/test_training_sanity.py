@@ -16,7 +16,7 @@ def make_tiny_batch(vocab_size: int = 128, seq_len: int = 32, batch: int = 4) ->
 
 
 def test_forward_backward_step_cpu() -> None:
-    device = torch.device("cpu")
+    device = torch.device("cuda")
     model = GatedUNetTransformer(num_layers=16, num_heads=8, hidden_size=256, ffn_hidden_size=512, max_seq_len=64)
     model.resize_vocab(128)
     model.to(device)
@@ -38,7 +38,7 @@ def test_forward_backward_step_cpu() -> None:
 
 
 def test_overfit_single_minibatch_cpu() -> None:
-    device = torch.device("cpu")
+    device = torch.device("cuda")
     model = GatedUNetTransformer(num_layers=16, num_heads=8, hidden_size=256, ffn_hidden_size=512, max_seq_len=64)
     model.resize_vocab(64)
     model.to(device)

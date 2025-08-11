@@ -16,7 +16,7 @@ def _make_tiny_npy(path: str, vocab: int = 128, tokens: int = 50000) -> None:
 
 def test_train_one_step_cpu_smoke(monkeypatch) -> None:
     # Smoke test a single step on CPU to ensure logging path runs and loss is non-zero
-    device = "cpu"
+    device = "cuda"
     with tempfile.TemporaryDirectory() as tmp:
         train_p = os.path.join(tmp, "train.npy")
         valid_p = os.path.join(tmp, "valid.npy")
