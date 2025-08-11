@@ -12,8 +12,8 @@ from torch.utils.data import DataLoader, IterableDataset
 @dataclass
 class PackingConfig:
     seq_len: int = 512
-    short_seq_len: int = 256
-    short_ratio: float = 0.3  # 30% at 256 tokens
+    short_seq_len: int = 768
+    short_ratio: float = 0.2  # 20% at 768 tokens, 80% at 512
 
 
 class NPYPackedDataset(IterableDataset[tuple[torch.Tensor, torch.Tensor]]):
@@ -42,8 +42,8 @@ class NPYPackedDataset(IterableDataset[tuple[torch.Tensor, torch.Tensor]]):
         idx = rng.randint(0, max(1, len(self.tokens) - self.packing.seq_len - 1))
 
         while True:
-            use_short = rng.rand() < self.packing.short_ratio
-            target_len = self.packing.short_seq_len if use_short else self.packing.seq_len
+            use_long = rng.rand() < self.packing.short_ratio
+            target_len = self.packing.short_seq_len if use_long else self.packing.seq_len
             if idx + target_len + 1 >= len(self.tokens):
                 idx = 0
             seq = self.tokens[idx : idx + target_len + 1].astype(np.int64)

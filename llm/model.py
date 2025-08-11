@@ -7,7 +7,6 @@ from typing import cast
 import torch
 import torch.nn.functional as F
 from torch import nn
-from torch.utils.checkpoint import checkpoint
 
 
 def rms_norm(x: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
@@ -318,7 +317,7 @@ class GatedUNetTransformer(nn.Module):
         self.max_seq_len = max_seq_len
         self.num_layers = num_layers
         self.num_heads = num_heads
-        self.use_gradient_checkpointing = True
+        self.use_gradient_checkpointing = False
 
         # Token embedding and LM head tied
         self.vocab_size = 50257  # default GPT-2 vocab size, can be overridden at runtime
@@ -378,15 +377,7 @@ class GatedUNetTransformer(nn.Module):
         attn_entropies: list[torch.Tensor] = []
 
         for i in range(16):
-            if self.training and self.use_gradient_checkpointing:
-
-                def run_block(inp: torch.Tensor, mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
-                    out, ent = self.block_list[i](inp, mask)
-                    return out, ent
-
-                x, entropy = checkpoint(run_block, x, attn_mask, use_reentrant=True)
-            else:
-                x, entropy = self.block_list[i](x, attn_mask)
+            x, entropy = self.block_list[i](x, attn_mask)
             attn_entropies.append(entropy)
             if i < 8:
                 hidden_states.append(x)

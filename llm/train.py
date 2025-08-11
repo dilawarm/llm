@@ -25,10 +25,12 @@ from .optimizers import group_parameters_for_hybrid_optim
 def configure_torch_compile() -> None:
     try:
         config = torch._inductor.config
+        # Conservative settings for CUDA graphs stability
         config.conv_1x1_as_mm = True
-        config.coordinate_descent_tuning = True
-        config.coordinate_descent_check_all_directions = True
         config.epilogue_fusion = False
+        config.disable_progress = False
+        config.triton.unique_kernel_names = True
+        config.triton.cudagraphs = False
     except Exception:
         pass
 
@@ -38,9 +40,9 @@ class TrainConfig:
     train_path: str
     valid_path: str
     seq_len: int = 512
-    batch_size_start: int = 96
-    batch_size_after: int = 160
-    grad_accum_steps: int = 2
+    batch_size_start: int = 192
+    batch_size_after: int = 224
+    grad_accum_steps: int = 1
     max_steps: int = 20000
     log_every: int = 20
     val_every: int = 500
@@ -75,7 +77,9 @@ def cosine_lr(step: int, warmup: int, max_steps: int, base_lr: float, min_lr: fl
 
 
 def create_model_and_opt(cfg: TrainConfig) -> tuple[GatedUNetTransformer, optim.Optimizer, optim.Optimizer]:
-    model = GatedUNetTransformer(num_layers=16, num_heads=8, hidden_size=1024, ffn_hidden_size=4096, max_seq_len=cfg.seq_len)
+    # Increase width for 94GB if seq_len large
+    hidden_size = 1152 if cfg.seq_len >= 512 else 1024
+    model = GatedUNetTransformer(num_layers=16, num_heads=8, hidden_size=hidden_size, ffn_hidden_size=4096, max_seq_len=cfg.seq_len)
     model.tie_weights()
 
     muon_groups, adam_groups = group_parameters_for_hybrid_optim(model, num_layers=16, base_muon_lr=cfg.muon_lr, deeper_multiplier=1.5)
@@ -84,10 +88,12 @@ def create_model_and_opt(cfg: TrainConfig) -> tuple[GatedUNetTransformer, optim.
         if _Muon is None:
             raise RuntimeError("Muon not available")
         muon_opt = _Muon(muon_groups, lr=cfg.muon_lr, weight_decay=cfg.weight_decay)
+        # Reduce Newton-Schulz steps: cap at 4 for deeper layers
         if hasattr(muon_opt, "set_ns_steps"):
             for idx, g in enumerate(muon_opt.param_groups):
                 if "ns_steps" in g:
-                    muon_opt.set_ns_steps(idx, int(g["ns_steps"]))
+                    ns = min(int(g["ns_steps"]), 4)
+                    muon_opt.set_ns_steps(idx, ns)
     except Exception:
         # Fallback to AdamW if Muon not present
         muon_opt = optim.AdamW(muon_groups, lr=cfg.muon_lr, weight_decay=cfg.weight_decay)
@@ -109,17 +115,28 @@ def train(cfg: TrainConfig) -> None:
     model, muon_opt, adam_opt = create_model_and_opt(cfg)
     model.to(device)
 
-    # Compile model forward for speed
+    # CUDA backend stability flags
+    try:
+        torch.backends.cuda.enable_cudnn_sdp(False)
+    except Exception:
+        pass
+    torch.backends.cudnn.allow_tf32 = True
+    try:
+        torch._inductor.config.triton.cudagraphs = False
+    except Exception:
+        pass
+
+    # Compile model conservatively for speed
     if cfg.compile and hasattr(torch, "compile"):
         try:
-            compiled = torch.compile(model, mode="max-autotune")
+            compiled = torch.compile(model, mode="default", fullgraph=False)
             model = cast(GatedUNetTransformer, compiled)
         except Exception:
             pass
 
     scaler = GradScaler(enabled=cfg.bf16 is False)  # not needed for bf16
 
-    packing = PackingConfig(seq_len=cfg.seq_len)
+    packing = PackingConfig(seq_len=cfg.seq_len, short_seq_len=768, short_ratio=0.2)
     train_loader = create_dataloader(cfg.train_path, batch_size=cfg.batch_size_start, packing=packing, num_workers=8)
     valid_loader = create_dataloader(cfg.valid_path, batch_size=cfg.batch_size_start, packing=packing, num_workers=4)
 
@@ -300,6 +317,14 @@ def train(cfg: TrainConfig) -> None:
                         norms.append(p.grad.data.norm(2).item())
                 if norms:
                     total_norm = float(sum(n * n for n in norms) ** 0.5)
+            # memory monitoring
+            try:
+                allocated = torch.cuda.memory_allocated(device) / 1e9
+                total_mem = torch.cuda.get_device_properties(device).total_memory / 1e9
+                mem_util = 100.0 * allocated / max(1e-6, total_mem)
+            except Exception:
+                mem_util = 0.0
+
             wandb.log(
                 {
                     "train/loss": accum_loss,
@@ -314,6 +339,8 @@ def train(cfg: TrainConfig) -> None:
                     "speed/mfu": mfu,
                     "grad/total_norm": total_norm,
                     "stability/skipped_for_nan": int(skipped_for_nan),
+                    "mem/util_percent": mem_util,
+                    "compile/mode": "default",
                 },
                 step=global_step,
             )
@@ -322,6 +349,9 @@ def train(cfg: TrainConfig) -> None:
             tokens_since_log = 0
 
         if global_step % cfg.val_every == 0:
+            # synchronize before and after validation for stability
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
             model.eval()
             val_loss = 0.0
             n_batches = 0
@@ -342,6 +372,8 @@ def train(cfg: TrainConfig) -> None:
                 val_loss /= n_batches
                 best_val = min(best_val, val_loss)
                 wandb.log({"val/loss": val_loss, "val/best": best_val}, step=global_step)
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
             model.train()
 
         if global_step % cfg.save_every == 0:
