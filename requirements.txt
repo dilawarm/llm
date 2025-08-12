@@ -15,6 +15,8 @@ colorama==0.4.6 ; sys_platform == 'win32'
     # via
     #   click
     #   tqdm
+einops==0.8.1 ; sys_platform != 'darwin'
+    # via transformer-engine-torch
 filelock==3.18.0
     # via
     #   huggingface-hub
@@ -36,10 +38,16 @@ huggingface-hub==0.34.4
     #   transformers
 idna==3.10
     # via requests
+importlib-metadata==8.7.0 ; sys_platform != 'darwin'
+    # via transformer-engine-cu12
 jinja2==3.1.6
     # via torch
 markupsafe==3.0.2
     # via jinja2
+ml-dtypes==0.5.3 ; sys_platform != 'darwin'
+    # via
+    #   onnx-ir
+    #   onnxscript
 mpmath==1.3.0
     # via sympy
 networkx==3.5
@@ -47,6 +55,10 @@ networkx==3.5
 numpy==2.3.2
     # via
     #   llm
+    #   ml-dtypes
+    #   onnx
+    #   onnx-ir
+    #   onnxscript
     #   transformers
 nvidia-cublas-cu12==12.8.4.1 ; platform_machine == 'x86_64' and sys_platform == 'linux'
     # via
@@ -85,17 +97,32 @@ nvidia-nvjitlink-cu12==12.8.93 ; platform_machine == 'x86_64' and sys_platform =
     #   torch
 nvidia-nvtx-cu12==12.8.90 ; platform_machine == 'x86_64' and sys_platform == 'linux'
     # via torch
+onnx==1.18.0 ; sys_platform != 'darwin'
+    # via
+    #   onnx-ir
+    #   onnxscript
+    #   transformer-engine-torch
+onnx-ir==0.1.6 ; sys_platform != 'darwin'
+    # via onnxscript
+onnxscript==0.3.1 ; sys_platform != 'darwin'
+    # via transformer-engine-torch
 packaging==25.0
     # via
     #   huggingface-hub
+    #   onnxscript
+    #   transformer-engine-cu12
     #   transformers
     #   wandb
 platformdirs==4.3.8
     # via wandb
 protobuf==6.31.1
-    # via wandb
+    # via
+    #   onnx
+    #   wandb
 pydantic==2.11.7
-    # via wandb
+    # via
+    #   transformer-engine-cu12
+    #   wandb
 pydantic-core==2.33.2
     # via pydantic
 pyyaml==6.0.2
@@ -125,11 +152,19 @@ sympy==1.14.0
 tokenizers==0.21.4
     # via transformers
 torch==2.8.0
-    # via llm
+    # via
+    #   llm
+    #   transformer-engine-torch
 tqdm==4.67.1
     # via
     #   huggingface-hub
     #   transformers
+transformer-engine==2.6.0.post1 ; sys_platform != 'darwin'
+    # via llm
+transformer-engine-cu12==2.6.0.post1 ; sys_platform != 'darwin'
+    # via transformer-engine
+transformer-engine-torch==2.6.0.post1 ; sys_platform != 'darwin'
+    # via transformer-engine
 transformers==4.55.0
     # via llm
 triton==3.4.0 ; platform_machine == 'x86_64' and sys_platform == 'linux'
@@ -137,6 +172,9 @@ triton==3.4.0 ; platform_machine == 'x86_64' and sys_platform == 'linux'
 typing-extensions==4.14.1
     # via
     #   huggingface-hub
+    #   onnx
+    #   onnx-ir
+    #   onnxscript
     #   pydantic
     #   pydantic-core
     #   torch
@@ -150,3 +188,5 @@ urllib3==2.5.0
     #   sentry-sdk
 wandb==0.21.1
     # via llm
+zipp==3.23.0 ; sys_platform != 'darwin'
+    # via importlib-metadata

@@ -158,5 +158,5 @@ def _fp8_attention_self(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, attn_
 
     attn = te.FusedAttention(num_heads=q.shape[1], dropout=0.0, attention_type="self")
     with te.fp8_autocast(enabled=True):
-        out_bthd = attn(q_bthd, k_bthd, v_bthd, attn_mask)
+        out_bthd: torch.Tensor = attn(q_bthd, k_bthd, v_bthd, attn_mask)
     return out_bthd.transpose(1, 2).contiguous()
