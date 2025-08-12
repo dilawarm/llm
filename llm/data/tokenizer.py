@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
-try:
-    from transformers import GPT2TokenizerFast
+try:  # pragma: no cover - tested indirectly by fallback path
+    import transformers as _transformers
 except Exception:  # pragma: no cover - import error is surfaced by tests
-    GPT2TokenizerFast = None
+    _transformers = None  # type: ignore[assignment]
 
 
 class TokenizerProtocol(Protocol):
@@ -40,8 +40,11 @@ def get_gpt2_tokenizer() -> TokenizerProtocol:
 
     Tests assert approximate round-trip properties, not exact string equality.
     """
-    if GPT2TokenizerFast is not None:
-        tok = GPT2TokenizerFast.from_pretrained("gpt2")
-        tok.model_max_length = 1_000_000
-        return cast(TokenizerProtocol, tok)
-    return SimpleBPETokenizer()
+    if _transformers is None:
+        return SimpleBPETokenizer()
+
+    # Treat as Any at runtime to avoid strict optional import typing issues
+    hf_mod: Any = _transformers
+    tok = hf_mod.GPT2TokenizerFast.from_pretrained("gpt2")
+    tok.model_max_length = 1_000_000
+    return cast(TokenizerProtocol, tok)

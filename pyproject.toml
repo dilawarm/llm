@@ -27,6 +27,8 @@ requires-python = ">=3.13"
 dependencies = [
     "numpy>=2.3.2",
     "torch>=2.8.0",
+    "transformers>=4.55.0",
+    "wandb>=0.21.1",
 ]
 
 [tool.uv]
