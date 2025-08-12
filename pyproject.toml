@@ -24,7 +24,10 @@ dynamic = ["version"]
 description = "Project description"
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "numpy>=2.3.2",
+    "torch>=2.8.0",
+]
 
 [tool.uv]
 native-tls = true
