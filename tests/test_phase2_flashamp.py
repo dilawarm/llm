@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from llm.model.attention import MultiHeadAttention
+from llm.model.fp8_utils import is_fp8_available
 from llm.model.transformer import HybridUNetTransformer
 from llm.train.losses import cross_entropy_with_label_smoothing
 
@@ -91,3 +92,15 @@ def test_mixed_precision_training_loop() -> None:
         opt.step()
 
     assert not torch.isnan(loss).any()
+
+
+@pytest.mark.skipif(not is_fp8_available(), reason="FP8 not available on this device or TE missing")
+def test_fp8_attention_smoke() -> None:
+    device = _device()
+    if device.type != "cuda":
+        pytest.skip("CUDA required for FP8 smoke test")
+
+    x = torch.randn(2, 64, 256, device=device)
+    mha = MultiHeadAttention(d_model=256, num_heads=4, sliding_window=None, enable_flash=True, use_fp8=True).to(device)
+    y = mha(x)
+    assert y.shape == x.shape

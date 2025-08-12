@@ -5,6 +5,7 @@ import torch.nn.functional as F
 from torch import nn
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
+from .fp8_utils import is_fp8_available
 from .rope import RotaryPositionalEmbedding
 
 
@@ -19,6 +20,7 @@ class MultiHeadAttention(nn.Module):
         num_heads: int,
         sliding_window: int | None = None,
         enable_flash: bool = True,
+        use_fp8: bool = False,
     ) -> None:
         super().__init__()
         assert d_model % num_heads == 0
@@ -30,6 +32,7 @@ class MultiHeadAttention(nn.Module):
         self.rope = RotaryPositionalEmbedding(dim=self.head_dim)
         self.sliding_window = sliding_window
         self.enable_flash = enable_flash
+        self.use_fp8 = use_fp8 and is_fp8_available()
 
     def forward(self, x: torch.Tensor, attn_mask: torch.Tensor | None = None) -> torch.Tensor:
         b, t, d = x.shape
@@ -42,7 +45,9 @@ class MultiHeadAttention(nn.Module):
         v = v.view(b, t, self.num_heads, self.head_dim).transpose(1, 2)
         q, k = self.rope.apply_rope(q, k)
 
-        if self.sliding_window is not None:
+        if self.use_fp8:
+            y = _fp8_attention_self(q, k, v, attn_mask)
+        elif self.sliding_window is not None:
             # Build sliding window mask combined with causal; SDPA bool mask uses True to mask
             idx = torch.arange(t, device=x.device)
             sw_mask_2d = (idx[None, :] - idx[:, None]).abs() <= self.sliding_window
@@ -64,7 +69,7 @@ class MultiHeadAttention(nn.Module):
 
 
 class MultiQueryAttention(nn.Module):
-    def __init__(self, d_model: int, num_heads: int, enable_flash: bool = True) -> None:
+    def __init__(self, d_model: int, num_heads: int, enable_flash: bool = True, use_fp8: bool = False) -> None:
         super().__init__()
         assert d_model % num_heads == 0
         self.d_model = d_model
@@ -76,6 +81,7 @@ class MultiQueryAttention(nn.Module):
         self.out = nn.Linear(d_model, d_model)
         self.rope = RotaryPositionalEmbedding(dim=self.head_dim)
         self.enable_flash = enable_flash
+        self.use_fp8 = use_fp8 and is_fp8_available()
 
     def forward(self, x: torch.Tensor, attn_mask: torch.Tensor | None = None) -> torch.Tensor:
         b, t, d = x.shape
@@ -86,8 +92,11 @@ class MultiQueryAttention(nn.Module):
         v = self.v_proj(x_proj).unsqueeze(1).expand(b, self.num_heads, t, self.head_dim)
         q, k = self.rope.apply_rope(q, k)
 
-        use_flash = self.enable_flash and (attn_mask is None)
-        y = _sdpa(q, k, v, attn_mask=attn_mask, is_causal=True, enable_flash=use_flash)
+        if self.use_fp8:
+            y = _fp8_attention_self(q, k, v, attn_mask)
+        else:
+            use_flash = self.enable_flash and (attn_mask is None)
+            y = _sdpa(q, k, v, attn_mask=attn_mask, is_causal=True, enable_flash=use_flash)
         y = y.transpose(1, 2).contiguous().view(b, t, d)
         out: torch.Tensor = self.out(y)
         if out.dtype != input_dtype:
@@ -127,3 +136,27 @@ def _sdpa(
             out = out.to(original_dtype)
         return out
     return F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, dropout_p=0.0, is_causal=is_causal)
+
+
+def _fp8_attention_self(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, attn_mask: torch.Tensor | None) -> torch.Tensor:
+    """
+    FP8 attention via NVIDIA Transformer Engine if available.
+
+    Expects q, k, v shaped (B, H, T, D). Returns (B, H, T, D).
+    Falls back to SDPA math kernel if TE is unavailable.
+    """
+    if not is_fp8_available():
+        return _sdpa(q, k, v, attn_mask=attn_mask, is_causal=True, enable_flash=False)
+
+    # Import guarded at module top in fp8_utils
+    import transformer_engine.pytorch as te  # type: ignore  # noqa: PLC0415
+
+    # Convert to (B, T, H, D)
+    q_bthd = q.transpose(1, 2).contiguous()
+    k_bthd = k.transpose(1, 2).contiguous()
+    v_bthd = v.transpose(1, 2).contiguous()
+
+    attn = te.FusedAttention(num_heads=q.shape[1], dropout=0.0, attention_type="self")
+    with te.fp8_autocast(enabled=True):
+        out_bthd = attn(q_bthd, k_bthd, v_bthd, attn_mask)
+    return out_bthd.transpose(1, 2).contiguous()
