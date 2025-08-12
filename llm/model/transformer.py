@@ -7,18 +7,19 @@ from torch import nn
 
 from .attention import MultiHeadAttention, MultiQueryAttention
 from .ffn import SquaredReLUFFN
+from .layernorm import Fp32LayerNorm
 
 
 class TransformerBlock(nn.Module):
     def __init__(self, d_model: int, n_heads: int, layer_index: int) -> None:
         super().__init__()
-        self.ln1 = nn.LayerNorm(d_model)
-        self.ln2 = nn.LayerNorm(d_model)
+        self.ln1 = Fp32LayerNorm(d_model)
+        self.ln2 = Fp32LayerNorm(d_model)
         if layer_index < 8:
-            self.attn: MultiHeadAttention | MultiQueryAttention = MultiHeadAttention(d_model=d_model, num_heads=n_heads, sliding_window=256)
+            self.attn: MultiHeadAttention | MultiQueryAttention = MultiHeadAttention(d_model=d_model, num_heads=n_heads, sliding_window=256, enable_flash=True)
             expansion = 4.0
         else:
-            self.attn = MultiQueryAttention(d_model=d_model, num_heads=n_heads)
+            self.attn = MultiQueryAttention(d_model=d_model, num_heads=n_heads, enable_flash=True)
             expansion = 2.5
         self.ffn: nn.Module = SquaredReLUFFN(d_model=d_model, expansion=expansion)
 
@@ -59,7 +60,7 @@ class HybridUNetTransformer(nn.Module):
                 return out
 
         self.mixers = nn.ModuleList([GatedMixer(d_model) for _ in range(n_layers // 2)])
-        self.ln_f = nn.LayerNorm(d_model)
+        self.ln_f = Fp32LayerNorm(d_model)
         self.lm_head = nn.Linear(d_model, vocab_size, bias=False)
 
         nn.init.normal_(self.tok_emb.weight, mean=0.0, std=0.02)
