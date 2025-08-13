@@ -5,6 +5,11 @@ import torch.nn.functional as F
 from torch import nn
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
+try:
+    import transformer_engine.pytorch as te  # type: ignore
+except Exception:  # pragma: no cover - optional dep
+    te = None  # type: ignore
+
 from .fp8_utils import is_fp8_available
 from .rope import RotaryPositionalEmbedding
 
@@ -33,10 +38,31 @@ class MultiHeadAttention(nn.Module):
         self.sliding_window = sliding_window
         self.enable_flash = enable_flash
         self.use_fp8 = use_fp8 and is_fp8_available()
+        # Initialize Transformer Engine MHA when FP8 path is enabled
+        self._te_mha = None
+        if self.use_fp8 and te is not None:
+            # TE handles QKV and output projections internally
+            # Default to causal attention. Sliding window for FP8 is not used here.
+            self._te_mha = te.MultiheadAttention(
+                hidden_size=d_model,
+                num_attention_heads=num_heads,
+                attention_dropout=0.0,
+                attn_mask_type="causal",
+            )
 
     def forward(self, x: torch.Tensor, attn_mask: torch.Tensor | None = None) -> torch.Tensor:
         b, t, d = x.shape
         input_dtype = x.dtype
+        # Fast path: FP8 with Transformer Engine
+        if self.use_fp8 and self._te_mha is not None:
+            # TE expects [seq, batch, hidden]
+            hidden_states = x.transpose(0, 1).contiguous()
+            with te.fp8_autocast(enabled=True):
+                te_out = self._te_mha(hidden_states)
+            y = te_out.transpose(0, 1).contiguous()
+            if y.dtype != input_dtype:
+                y = y.to(input_dtype)
+            return y
         x_proj = x if x.dtype == self.qkv.weight.dtype else x.to(self.qkv.weight.dtype)
         qkv = self.qkv(x_proj)
         q, k, v = qkv.chunk(3, dim=-1)
@@ -45,9 +71,7 @@ class MultiHeadAttention(nn.Module):
         v = v.view(b, t, self.num_heads, self.head_dim).transpose(1, 2)
         q, k = self.rope.apply_rope(q, k)
 
-        if self.use_fp8:
-            y = _fp8_attention_self(q, k, v, attn_mask)
-        elif self.sliding_window is not None:
+        if self.sliding_window is not None:
             # Build sliding window mask combined with causal; SDPA bool mask uses True to mask
             idx = torch.arange(t, device=x.device)
             sw_mask_2d = (idx[None, :] - idx[:, None]).abs() <= self.sliding_window
@@ -82,21 +106,35 @@ class MultiQueryAttention(nn.Module):
         self.rope = RotaryPositionalEmbedding(dim=self.head_dim)
         self.enable_flash = enable_flash
         self.use_fp8 = use_fp8 and is_fp8_available()
+        self._te_mha = None
+        if self.use_fp8 and te is not None:
+            # Use TE MHA configured for MQA (GQA with 1 group)
+            self._te_mha = te.MultiheadAttention(
+                hidden_size=d_model,
+                num_attention_heads=num_heads,
+                num_gqa_groups=1,
+                attention_dropout=0.0,
+                attn_mask_type="causal",
+            )
 
     def forward(self, x: torch.Tensor, attn_mask: torch.Tensor | None = None) -> torch.Tensor:
         b, t, d = x.shape
         input_dtype = x.dtype
+        if self.use_fp8 and self._te_mha is not None:
+            hidden_states = x.transpose(0, 1).contiguous()
+            with te.fp8_autocast(enabled=True):
+                te_out = self._te_mha(hidden_states)
+            y = te_out.transpose(0, 1).contiguous()
+            if y.dtype != input_dtype:
+                y = y.to(input_dtype)
+            return y
         x_proj = x if x.dtype == self.q_proj.weight.dtype else x.to(self.q_proj.weight.dtype)
         q = self.q_proj(x_proj).view(b, t, self.num_heads, self.head_dim).transpose(1, 2)
         k = self.k_proj(x_proj).unsqueeze(1).expand(b, self.num_heads, t, self.head_dim)
         v = self.v_proj(x_proj).unsqueeze(1).expand(b, self.num_heads, t, self.head_dim)
         q, k = self.rope.apply_rope(q, k)
-
-        if self.use_fp8:
-            y = _fp8_attention_self(q, k, v, attn_mask)
-        else:
-            use_flash = self.enable_flash and (attn_mask is None)
-            y = _sdpa(q, k, v, attn_mask=attn_mask, is_causal=True, enable_flash=use_flash)
+        use_flash = self.enable_flash and (attn_mask is None)
+        y = _sdpa(q, k, v, attn_mask=attn_mask, is_causal=True, enable_flash=use_flash)
         y = y.transpose(1, 2).contiguous().view(b, t, d)
         out: torch.Tensor = self.out(y)
         if out.dtype != input_dtype:
@@ -136,27 +174,3 @@ def _sdpa(
             out = out.to(original_dtype)
         return out
     return F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, dropout_p=0.0, is_causal=is_causal)
-
-
-def _fp8_attention_self(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, attn_mask: torch.Tensor | None) -> torch.Tensor:
-    """
-    FP8 attention via NVIDIA Transformer Engine if available.
-
-    Expects q, k, v shaped (B, H, T, D). Returns (B, H, T, D).
-    Falls back to SDPA math kernel if TE is unavailable.
-    """
-    if not is_fp8_available():
-        return _sdpa(q, k, v, attn_mask=attn_mask, is_causal=True, enable_flash=False)
-
-    # Import guarded at module top in fp8_utils
-    import transformer_engine.pytorch as te  # type: ignore  # noqa: PLC0415
-
-    # Convert to (B, T, H, D)
-    q_bthd = q.transpose(1, 2).contiguous()
-    k_bthd = k.transpose(1, 2).contiguous()
-    v_bthd = v.transpose(1, 2).contiguous()
-
-    attn = te.FusedAttention(num_heads=q.shape[1], dropout=0.0, attention_type="self")
-    with te.fp8_autocast(enabled=True):
-        out_bthd: torch.Tensor = attn(q_bthd, k_bthd, v_bthd, attn_mask)
-    return out_bthd.transpose(1, 2).contiguous()

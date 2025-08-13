@@ -18,4 +18,11 @@ def is_fp8_available() -> bool:
         return False
     if major < 9:
         return False
-    return te is not None
+    # Ensure required TE APIs are present (newer builds may omit FusedAttention)
+    if te is None:
+        return False
+    if not hasattr(te, "fp8_autocast"):
+        return False
+    if not hasattr(te, "MultiheadAttention"):
+        return False
+    return True
