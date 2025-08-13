@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import torch
@@ -13,7 +14,8 @@ def maybe_compile(model: torch.nn.Module, enabled: bool = True, mode: str = "max
     """
     if not enabled:
         return model
-    compile_fn = getattr(torch, "compile", None)
+    CompileFn = Callable[..., torch.nn.Module]
+    compile_fn: CompileFn | None = getattr(torch, "compile", None)
     if compile_fn is None:
         return model
     try:

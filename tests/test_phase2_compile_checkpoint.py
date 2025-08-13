@@ -64,13 +64,23 @@ def test_gradient_checkpointing_forward_backward_equivalence() -> None:
 
     loss_ref = y_ref.sum()
     loss_ckpt = y_ckpt.sum()
-    loss_ref.backward()  # type: ignore[no-untyped-call]
-    loss_ckpt.backward()  # type: ignore[no-untyped-call]
+    loss_ref.backward()
+    loss_ckpt.backward()
 
     # Compare global gradient norms for numerical equivalence under recomputation.
     # Allow looser tolerance because recomputation can change numerics.
-    ref_norm = torch.sqrt(sum((p.grad.detach() ** 2).sum() for p in m_ref.parameters() if p.grad is not None))
-    ckpt_norm = torch.sqrt(sum((p.grad.detach() ** 2).sum() for p in m_ckpt.parameters() if p.grad is not None))
+    ref_norm = torch.sqrt(
+        sum(
+            ((p.grad.detach() ** 2).sum() for p in m_ref.parameters() if p.grad is not None),
+            start=torch.tensor(0.0, device=device),
+        )
+    )
+    ckpt_norm = torch.sqrt(
+        sum(
+            ((p.grad.detach() ** 2).sum() for p in m_ckpt.parameters() if p.grad is not None),
+            start=torch.tensor(0.0, device=device),
+        )
+    )
     ratio = (ckpt_norm / ref_norm).item()
     assert torch.isfinite(ref_norm) and torch.isfinite(ckpt_norm)
     # Gradient norm ratio should be within a reasonable bound
