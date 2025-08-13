@@ -1,0 +1,25 @@
+from __future__ import annotations
+
+from typing import Any
+
+import torch
+
+
+def maybe_compile(model: torch.nn.Module, enabled: bool = True, mode: str = "max-autotune", **kwargs: Any) -> torch.nn.Module:
+    """
+    Compile the model with torch.compile when available.
+
+    Falls back to the original model if compilation is disabled or unsupported.
+    """
+    if not enabled:
+        return model
+    compile_fn = getattr(torch, "compile", None)
+    if compile_fn is None:
+        return model
+    try:
+        compiled = compile_fn(model, mode=mode, **kwargs)
+    except Exception:
+        # Gracefully degrade if compilation fails (e.g., older torch or backend missing)
+        return model
+    # torch.compile may return the same instance; still return it for call sites.
+    return compiled

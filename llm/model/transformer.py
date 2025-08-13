@@ -4,6 +4,7 @@ from typing import cast
 
 import torch
 from torch import nn
+from torch.utils.checkpoint import checkpoint as ckpt
 
 from .attention import MultiHeadAttention, MultiQueryAttention
 from .ffn import SquaredReLUFFN
@@ -39,11 +40,15 @@ class HybridUNetTransformer(nn.Module):
         n_heads: int,
         n_layers: int,
         seq_len: int,
+        gradient_checkpointing: bool = False,
+        checkpoint_every: int = 1,
     ) -> None:
         super().__init__()
         self.vocab_size = vocab_size
         self.d_model = d_model
         self.seq_len = seq_len
+        self.gradient_checkpointing = gradient_checkpointing
+        self.checkpoint_every = max(1, int(checkpoint_every))
 
         self.tok_emb = nn.Embedding(vocab_size, d_model)
         self.blocks = nn.ModuleList([TransformerBlock(d_model=d_model, n_heads=n_heads, layer_index=i) for i in range(n_layers)])
@@ -73,11 +78,17 @@ class HybridUNetTransformer(nn.Module):
         skip: list[torch.Tensor] = []
         # Down path: layers 1-8 store
         for i in range(8):
-            h = self.blocks[i](h, attn_mask)
+            if self.gradient_checkpointing and (i % self.checkpoint_every == 0):
+                h = ckpt(lambda inp: self.blocks[i](inp, attn_mask), h, use_reentrant=False)
+            else:
+                h = self.blocks[i](h, attn_mask)
             skip.append(h)
         # Up path: layers 9-16 mix with reverse skips via learned gates
         for i in range(8, len(self.blocks)):
-            h = self.blocks[i](h, attn_mask)
+            if self.gradient_checkpointing and (i % self.checkpoint_every == 0):
+                h = ckpt(lambda inp: self.blocks[i](inp, attn_mask), h, use_reentrant=False)
+            else:
+                h = self.blocks[i](h, attn_mask)
             mixer_out = self.mixers[i - 8](skip[len(self.blocks) - 1 - i], h)
             h = cast(torch.Tensor, mixer_out)
         h = self.ln_f(h)
