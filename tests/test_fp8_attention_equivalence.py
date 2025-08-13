@@ -82,9 +82,11 @@ def test_te_mha_input_grad_matches_sdpa_reference() -> None:
     y_te = mha(x)
     loss_te = y_te.sum()
     loss_te.backward()
+    assert x.grad is not None
     dx_te = x.grad.detach().clone()
 
     # Zero grad for reference backward
+    assert x.grad is not None
     x.grad.zero_()
 
     # Reference forward/backward using TE weights
@@ -112,7 +114,8 @@ def test_te_mha_input_grad_matches_sdpa_reference() -> None:
     y_ctx = y_ctx.permute(2, 0, 1, 3).contiguous().view(seq, batch, d_model)
     y_ref = F.linear(y_ctx, te_mha.proj.weight, te_mha.proj.bias).transpose(0, 1).contiguous()
     loss_ref = y_ref.sum()
-    loss_ref.backward()
+    loss_ref.backward()  # type: ignore[no-untyped-call]
+    assert x.grad is not None
     dx_ref = x.grad.detach().clone()
 
     # Compare input gradients

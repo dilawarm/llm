@@ -8,7 +8,9 @@ from torch.nn.attention import SDPBackend, sdpa_kernel
 try:
     import transformer_engine.pytorch as te  # type: ignore
 except Exception:  # pragma: no cover - optional dep
-    te = None  # type: ignore
+    te = None
+
+from typing import cast
 
 from .fp8_utils import is_fp8_available
 from .rope import RotaryPositionalEmbedding
@@ -59,7 +61,7 @@ class MultiHeadAttention(nn.Module):
             hidden_states = x.transpose(0, 1).contiguous()
             with te.fp8_autocast(enabled=True):
                 te_out = self._te_mha(hidden_states)
-            y = te_out.transpose(0, 1).contiguous()
+            y = cast(torch.Tensor, te_out).transpose(0, 1).contiguous()
             if y.dtype != input_dtype:
                 y = y.to(input_dtype)
             return y
@@ -124,7 +126,7 @@ class MultiQueryAttention(nn.Module):
             hidden_states = x.transpose(0, 1).contiguous()
             with te.fp8_autocast(enabled=True):
                 te_out = self._te_mha(hidden_states)
-            y = te_out.transpose(0, 1).contiguous()
+            y = cast(torch.Tensor, te_out).transpose(0, 1).contiguous()
             if y.dtype != input_dtype:
                 y = y.to(input_dtype)
             return y
