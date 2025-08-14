@@ -33,6 +33,9 @@ dependencies = [
     "wandb>=0.21.1",
 ]
 
+[project.scripts]
+pretokenize-owt = "llm.cli.pretokenize:main"
+
 [tool.uv]
 native-tls = true
 link-mode = "copy"
