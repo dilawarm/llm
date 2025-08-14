@@ -92,7 +92,7 @@ def test_training_loop_end_to_end_small(tmp_path: Path, monkeypatch: pytest.Monk
         train_shards=train_shards,
         valid_shards=valid_shards,
         compile_model=False,
-        device="cpu",
+        device="cuda",
     )
     trainer = Trainer(cfg)
     state = trainer.train()
@@ -128,7 +128,7 @@ def test_auxiliary_loss_and_stochastic_depth_reporting(tmp_path: Path) -> None:
         train_shards=shards,
         valid_shards=shards,
         compile_model=False,
-        device="cpu",
+        device="cuda",
     )
     trainer = Trainer(cfg)
     # Run a single step and capture returned scalars
@@ -178,7 +178,7 @@ def test_checkpoint_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         train_shards=shards,
         valid_shards=shards,
         compile_model=False,
-        device="cpu",
+        device="cuda",
     )
     trainer1 = Trainer(cfg1)
     trainer1.train()
