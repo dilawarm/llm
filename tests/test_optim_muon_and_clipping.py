@@ -33,7 +33,7 @@ def test_build_advanced_optimizer_muon_or_fallback() -> None:
     assert {"embeddings", "layers_1_8", "layers_9_16", "lm_head", "others"}.issuperset(meta.keys())
 
     # Validate learning rates by group name
-    group_lrs: dict[str, float] = {g.get("name", str(i)): g["lr"] for i, g in enumerate(opt.param_groups)}  # type: ignore[index]
+    group_lrs: dict[str, float] = {g.get("name", str(i)): g["lr"] for i, g in enumerate(opt.param_groups)}
     assert any(abs(lr - 8e-4) < 1e-9 for lr in group_lrs.values())  # layers 1-8 Muon
     assert any(abs(lr - 6e-4) < 1e-9 for lr in group_lrs.values())  # layers 9-16 Muon
     assert any(abs(lr - 2e-3) < 1e-9 for lr in group_lrs.values())  # embeddings AdamW
@@ -42,10 +42,10 @@ def test_build_advanced_optimizer_muon_or_fallback() -> None:
     # If Muon is available, ensure at least one param group is flagged for Muon
     has_muon = _has_muon()
     if has_muon:
-        assert any(g.get("use_muon", False) for g in opt.param_groups)  # type: ignore[union-attr]
+        assert any(g.get("use_muon", False) for g in opt.param_groups)
     else:
         # Fallback should not set use_muon flags
-        assert not any(g.get("use_muon", False) for g in opt.param_groups)  # type: ignore[union-attr]
+        assert not any(g.get("use_muon", False) for g in opt.param_groups)
 
 
 def test_scheduler_warmup_and_cosine_decay() -> None:

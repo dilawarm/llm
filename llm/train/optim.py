@@ -11,7 +11,7 @@ from torch import nn
 try:  # optional dependency
     from muon import MuonWithAuxAdam  # type: ignore
 except Exception:  # pragma: no cover - optional
-    MuonWithAuxAdam = None  # type: ignore[assignment]
+    MuonWithAuxAdam = None
 
 from llm.model.transformer import HybridUNetTransformer
 
@@ -122,9 +122,9 @@ def build_advanced_optimizer(
                 cg.setdefault("betas", (0.9, 0.95))
                 cg.setdefault("eps", 1e-10)
             cleaned.append(cg)
-        optimizer = MuonWithAuxAdam(cleaned)  # type: ignore[operator]
+        optimizer = MuonWithAuxAdam(cleaned)
     else:
-        optimizer = torch.optim.AdamW(param_groups)  # type: ignore[arg-type]
+        optimizer = torch.optim.AdamW(param_groups)
 
     # Populate concise meta summary limited to expected keys
     def assign_meta(key: str, g: dict[str, Any]) -> None:
@@ -156,9 +156,9 @@ class CosineWithWarmup:
         self._step += 1
         t = self._step
         for group in self.optimizer.param_groups:
-            if "initial_lr" not in group:  # type: ignore[operator]
-                group["initial_lr"] = group["lr"]  # type: ignore[index]
-            base_lr = group.get("initial_lr", group["lr"])  # type: ignore[index]
+            if "initial_lr" not in group:
+                group["initial_lr"] = group["lr"]
+            base_lr = group.get("initial_lr", group["lr"])
             if t <= self.warmup_steps and self.warmup_steps > 0:
                 scale = t / float(self.warmup_steps)
             else:
@@ -169,7 +169,7 @@ class CosineWithWarmup:
                     cosine = 0.5 * (1.0 + math.cos(math.pi * progress / max(self.total_steps - self.warmup_steps, 1)))
                     scale = self.min_lr_scale + (1 - self.min_lr_scale) * cosine
             new_lr = float(base_lr) * float(scale)
-            group["lr"] = new_lr  # type: ignore[index]
+            group["lr"] = new_lr
 
 
 class PerLayerClipper:
@@ -183,13 +183,13 @@ class PerLayerClipper:
                 continue
             grad = p.grad
             # Compute current norm and scale per-parameter
-            if grad.is_sparse:  # type: ignore[attr-defined]
-                grad = grad.coalesce()  # type: ignore[assignment]
-                current = float(grad._values().norm(2))  # type: ignore[attr-defined]
+            if grad.is_sparse:
+                grad = grad.coalesce()
+                current = float(grad._values().norm(2))
                 if current > self.max_norm:
                     scale = self.max_norm / (current + 1e-12)
-                    grad._values().mul_(scale)  # type: ignore[attr-defined]
-                    current = float(grad._values().norm(2))  # type: ignore[attr-defined]
+                    grad._values().mul_(scale)
+                    current = float(grad._values().norm(2))
             else:
                 current = float(grad.detach().norm(2))
                 if current > self.max_norm:
