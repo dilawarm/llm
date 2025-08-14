@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar, cast
 
 import torch
 
+TModule = TypeVar("TModule", bound=torch.nn.Module)
 
-def maybe_compile(model: torch.nn.Module, enabled: bool = True, mode: str = "max-autotune", **kwargs: Any) -> torch.nn.Module:
+
+def maybe_compile(model: TModule, enabled: bool = True, mode: str = "max-autotune", **kwargs: Any) -> TModule:
     """
     Compile the model with torch.compile when available.
 
@@ -24,4 +26,4 @@ def maybe_compile(model: torch.nn.Module, enabled: bool = True, mode: str = "max
         # Gracefully degrade if compilation fails (e.g., older torch or backend missing)
         return model
     # torch.compile may return the same instance; still return it for call sites.
-    return compiled
+    return cast(TModule, compiled)

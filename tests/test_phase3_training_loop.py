@@ -62,7 +62,7 @@ def test_training_loop_end_to_end_small(tmp_path: Path, monkeypatch: pytest.Monk
             """No-op"""
 
     fake_wandb = type("NS", (), {"init": lambda *a, **k: FakeRun()})()
-    monkeypatch.setitem(sys.modules, "wandb", fake_wandb)  # type: ignore[arg-type]
+    monkeypatch.setitem(sys.modules, "wandb", fake_wandb)
 
     # Prepare tiny cached shards for train and valid
     train_txt = tmp_path / "train.txt"
@@ -153,7 +153,7 @@ def test_checkpoint_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
             pass
 
     fake_wandb = type("NS", (), {"init": lambda *a, **k: FakeRun()})()
-    monkeypatch.setitem(sys.modules, "wandb", fake_wandb)  # type: ignore[arg-type]
+    monkeypatch.setitem(sys.modules, "wandb", fake_wandb)
 
     # Shards
     corpus = tmp_path / "tiny.txt"

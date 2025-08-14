@@ -24,10 +24,10 @@ class WandbLogger:
                 wb = None
 
         if wb is not None:
-            self._wandb = wb  # type: ignore[assignment]
+            self._wandb = wb
             try:
                 # defer attribute typing to runtime
-                self._run = self._wandb.init(project=project, name=run_name)  # type: ignore[attr-defined]
+                self._run = self._wandb.init(project=project, name=run_name)
                 self._enabled = True
             except Exception:
                 # If init fails (e.g., missing API key/no-tty), fall back to disabled no-op

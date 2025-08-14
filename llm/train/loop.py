@@ -132,8 +132,8 @@ class Trainer:
 
     def _load_checkpoint(self, path: str) -> None:
         ckpt = torch.load(path, map_location="cpu")
-        self.model.load_state_dict(ckpt["model"])  # type: ignore[arg-type]
-        self.opt.load_state_dict(ckpt["opt"])  # type: ignore[arg-type]
+        self.model.load_state_dict(ckpt["model"])
+        self.opt.load_state_dict(ckpt["opt"])
         self.global_step = int(ckpt.get("step", 0))
         self.best_val = float(ckpt.get("best_val", float("inf")))
 
