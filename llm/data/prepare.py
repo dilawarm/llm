@@ -51,7 +51,10 @@ def tokenize_and_pack_to_shards(
     shard_idx = 0
     while start < num_rows:
         end = min(start + shard_rows, num_rows)
-        shard = packed[start:end]
+        # Important: materialize a contiguous tensor so saving does not serialize the
+        # entire base storage of the original packed tensor. Saving a view can cause
+        # massive files because the underlying storage spans the whole dataset.
+        shard = packed[start:end].contiguous()
         shard_path = out / f"shard_{shard_idx:05d}.pt"
         torch.save(shard, shard_path)
         shard_paths.append(str(shard_path))

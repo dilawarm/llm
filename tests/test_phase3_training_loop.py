@@ -41,6 +41,9 @@ def test_pretokenize_and_cache_shards(tmp_path: Path) -> None:
         assert isinstance(t, torch.Tensor)
         assert t.dtype == torch.long
         assert t.ndim == 2 and t.shape[1] == 16
+        # sanity: shard file should be reasonably small (not hundreds of MB) for tiny test corpus
+        st = Path(p).stat()
+        assert st.st_size < 10 * 1024 * 1024, "Shard file unexpectedly large; likely saved a view with huge storage"
 
 
 def test_dynamic_batch_size_from_tokens_per_batch() -> None:
