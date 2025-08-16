@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
@@ -19,33 +20,35 @@ def compute_batch_size(tokens_per_batch: int, sequence_length: int) -> int:
     return max(1, int(tokens_per_batch // max(1, sequence_length)))
 
 
-class ShardedTensorDataset(Dataset[torch.Tensor]):
-    def __init__(self, shard_paths: list[str]) -> None:
-        self.shard_paths = shard_paths
-        self._shards: list[torch.Tensor | None] = [None for _ in shard_paths]
-        # Build cumulative lengths to map global index to (shard_idx, row_idx)
+class NpyMemmapDataset(Dataset[torch.Tensor]):
+    def __init__(self, npy_paths: list[str]) -> None:
+        self.npy_paths = npy_paths
+        self._arrays: list[np.memmap] = []
         self._lengths: list[int] = []
         total = 0
-        for i, p in enumerate(shard_paths):
-            t = torch.load(p, map_location="cpu")
-            self._shards[i] = t
-            total += int(t.shape[0])
+        for p in npy_paths:
+            arr = np.load(p, mmap_mode="r")
+            if arr.ndim != 2:
+                raise ValueError(f"Expected 2D array in {p}, got shape {arr.shape}")
+            self._arrays.append(arr)
+            total += int(arr.shape[0])
             self._lengths.append(total)
         self._total = total
 
     def __len__(self) -> int:
-        """Total number of rows across shards."""
+        """Total number of rows across all arrays."""
         return self._total
 
     def __getitem__(self, idx: int) -> torch.Tensor:
-        # Find shard
+        # Find which array contains idx
         lo = 0
         for i, end in enumerate(self._lengths):
             if idx < end:
                 row = idx - lo
-                shard = self._shards[i]
-                assert shard is not None
-                return shard[row]
+                arr = self._arrays[i]
+                x_np = arr[row]
+                # Ensure torch.long tensor without copy when possible
+                return torch.as_tensor(x_np, dtype=torch.long)
             lo = end
         raise IndexError(idx)
 
@@ -75,8 +78,8 @@ class TrainingConfig:
     project: str = "phase3"
     run_name: str | None = None
 
-    train_shards: list[str] = None  # type: ignore[assignment]
-    valid_shards: list[str] = None  # type: ignore[assignment]
+    train_arrays: list[str] = None  # type: ignore[assignment]
+    valid_arrays: list[str] = None  # type: ignore[assignment]
 
 
 class Trainer:
@@ -107,12 +110,12 @@ class Trainer:
         if cfg.resume_from is not None:
             self._load_checkpoint(cfg.resume_from)
 
-        self.train_loader = self._build_loader(cfg.train_shards)
-        self.valid_loader = self._build_loader(cfg.valid_shards, shuffle=False)
+        self.train_loader = self._build_loader(cfg.train_arrays)
+        self.valid_loader = self._build_loader(cfg.valid_arrays, shuffle=False)
         self._train_iter: Iterator[torch.Tensor] | None = None
 
-    def _build_loader(self, shards: list[str], shuffle: bool = True) -> DataLoader[torch.Tensor]:
-        ds = ShardedTensorDataset(shards)
+    def _build_loader(self, npy_paths: list[str], shuffle: bool = True) -> DataLoader[torch.Tensor]:
+        ds = NpyMemmapDataset(npy_paths)
         batch_size = compute_batch_size(self.cfg.tokens_per_batch, self.cfg.sequence_length)
         return DataLoader(ds, batch_size=batch_size, shuffle=shuffle, num_workers=0, drop_last=True)
 

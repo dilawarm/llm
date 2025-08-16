@@ -4,10 +4,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
 
-from llm.data.prepare import tokenize_and_pack_to_shards
+from llm.data.prepare import tokenize_and_pack_to_npy
 from llm.data.tokenizer import SimpleBPETokenizer
 from llm.train.loop import Trainer, TrainingConfig, compute_batch_size
 
@@ -21,29 +22,27 @@ def _write_corpus(path: Path) -> None:
     path.write_text("\n".join(texts * 100), encoding="utf-8")
 
 
-def test_pretokenize_and_cache_shards(tmp_path: Path) -> None:
+def test_pretokenize_and_cache_npy(tmp_path: Path) -> None:
     corpus = tmp_path / "tiny.txt"
     _write_corpus(corpus)
 
     out_dir = tmp_path / "cache"
     tok = SimpleBPETokenizer(vocab_size=2048)
-    shard_paths = tokenize_and_pack_to_shards(
+    npy_paths = tokenize_and_pack_to_npy(
         text_files=[str(corpus)],
         tokenizer=tok,
         sequence_length=16,
         output_dir=str(out_dir),
-        shard_rows=64,
     )
 
-    assert shard_paths, "No shards produced"
-    for p in shard_paths:
-        t = torch.load(p)
-        assert isinstance(t, torch.Tensor)
-        assert t.dtype == torch.long
-        assert t.ndim == 2 and t.shape[1] == 16
-        # sanity: shard file should be reasonably small (not hundreds of MB) for tiny test corpus
+    assert npy_paths, "No .npy files produced"
+    for p in npy_paths:
+        arr = np.load(p, mmap_mode="r")
+        assert arr.dtype == np.int64
+        assert arr.ndim == 2 and arr.shape[1] == 16
+        # sanity: file should be reasonably small for tiny test corpus
         st = Path(p).stat()
-        assert st.st_size < 10 * 1024 * 1024, "Shard file unexpectedly large; likely saved a view with huge storage"
+        assert st.st_size < 10 * 1024 * 1024
 
 
 def test_dynamic_batch_size_from_tokens_per_batch() -> None:
@@ -67,7 +66,7 @@ def test_training_loop_end_to_end_small(tmp_path: Path, monkeypatch: pytest.Monk
     fake_wandb = type("NS", (), {"init": lambda *a, **k: FakeRun()})()
     monkeypatch.setitem(sys.modules, "wandb", fake_wandb)
 
-    # Prepare tiny cached shards for train and valid
+    # Prepare tiny cached npy arrays for train and valid
     train_txt = tmp_path / "train.txt"
     valid_txt = tmp_path / "valid.txt"
     _write_corpus(train_txt)
@@ -75,9 +74,9 @@ def test_training_loop_end_to_end_small(tmp_path: Path, monkeypatch: pytest.Monk
 
     cache_dir = tmp_path / "cache"
     tok = SimpleBPETokenizer(vocab_size=2048)
-    train_shards = tokenize_and_pack_to_shards([str(train_txt)], tok, sequence_length=32, output_dir=str(cache_dir / "train"), shard_rows=64)
-    valid_shards = tokenize_and_pack_to_shards([str(valid_txt)], tok, sequence_length=32, output_dir=str(cache_dir / "valid"), shard_rows=64)
-    assert train_shards and valid_shards
+    train_arrays = tokenize_and_pack_to_npy([str(train_txt)], tok, sequence_length=32, output_dir=str(cache_dir / "train"))
+    valid_arrays = tokenize_and_pack_to_npy([str(valid_txt)], tok, sequence_length=32, output_dir=str(cache_dir / "valid"))
+    assert train_arrays and valid_arrays
 
     cfg = TrainingConfig(
         vocab_size=2048,
@@ -92,10 +91,10 @@ def test_training_loop_end_to_end_small(tmp_path: Path, monkeypatch: pytest.Monk
         stochastic_depth_drop=0.0,
         aux_loss_weight=0.1,
         checkpoint_dir=str(tmp_path / "ckpts"),
-        train_shards=train_shards,
-        valid_shards=valid_shards,
+        train_arrays=train_arrays,
+        valid_arrays=valid_arrays,
         compile_model=False,
-        device="cuda",
+        # CPU in CI
     )
     trainer = Trainer(cfg)
     state = trainer.train()
@@ -109,11 +108,11 @@ def test_training_loop_end_to_end_small(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 def test_auxiliary_loss_and_stochastic_depth_reporting(tmp_path: Path) -> None:
-    # Create tiny shards
+    # Create tiny npy arrays
     corpus = tmp_path / "tiny.txt"
     _write_corpus(corpus)
     tok = SimpleBPETokenizer(vocab_size=512)
-    shards = tokenize_and_pack_to_shards([str(corpus)], tok, sequence_length=32, output_dir=str(tmp_path / "cache"), shard_rows=64)
+    arrays = tokenize_and_pack_to_npy([str(corpus)], tok, sequence_length=32, output_dir=str(tmp_path / "cache"))
 
     cfg = TrainingConfig(
         vocab_size=512,
@@ -128,10 +127,10 @@ def test_auxiliary_loss_and_stochastic_depth_reporting(tmp_path: Path) -> None:
         stochastic_depth_drop=1.0,  # force dropping
         aux_loss_weight=0.1,
         checkpoint_dir=str(tmp_path / "ckpts"),
-        train_shards=shards,
-        valid_shards=shards,
+        train_arrays=arrays,
+        valid_arrays=arrays,
         compile_model=False,
-        device="cuda",
+        # CPU in CI
     )
     trainer = Trainer(cfg)
     # Run a single step and capture returned scalars
@@ -158,11 +157,11 @@ def test_checkpoint_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     fake_wandb = type("NS", (), {"init": lambda *a, **k: FakeRun()})()
     monkeypatch.setitem(sys.modules, "wandb", fake_wandb)
 
-    # Shards
+    # Arrays
     corpus = tmp_path / "tiny.txt"
     _write_corpus(corpus)
     tok = SimpleBPETokenizer(vocab_size=512)
-    shards = tokenize_and_pack_to_shards([str(corpus)], tok, sequence_length=32, output_dir=str(tmp_path / "cache"), shard_rows=64)
+    arrays = tokenize_and_pack_to_npy([str(corpus)], tok, sequence_length=32, output_dir=str(tmp_path / "cache"))
 
     ckpt_dir = tmp_path / "ckpts"
     cfg1 = TrainingConfig(
@@ -178,10 +177,10 @@ def test_checkpoint_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         stochastic_depth_drop=0.0,
         aux_loss_weight=0.1,
         checkpoint_dir=str(ckpt_dir),
-        train_shards=shards,
-        valid_shards=shards,
+        train_arrays=arrays,
+        valid_arrays=arrays,
         compile_model=False,
-        device="cuda",
+        # CPU in CI
     )
     trainer1 = Trainer(cfg1)
     trainer1.train()
