@@ -48,7 +48,7 @@ class WandbLogger:
         if not self._enabled or self._run is None:
             return
         try:
-            Histogram = getattr(self._wandb, "Histogram", None)  # type: ignore[attr-defined]
+            Histogram = getattr(self._wandb, "Histogram", None)
             if Histogram is None:
                 return
             hist = Histogram(values=values, num_bins=bins)

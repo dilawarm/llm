@@ -46,15 +46,15 @@ def test_cli_train_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         def __init__(self) -> None:
             """Provide minimal Histogram and init APIs"""
 
-        def init(self, *a, **k) -> FakeRun:  # type: ignore[override]
+        def init(self, *a: Any, **k: Any) -> FakeRun:
             return FakeRun()
 
-        class Histogram:  # type: ignore[override]
+        class Histogram:
             def __init__(self, values: np.ndarray, num_bins: int = 64) -> None:
                 self.values = values
                 self.num_bins = num_bins
 
-    monkeypatch.setitem(sys.modules, "wandb", FakeWandb())  # type: ignore[arg-type]
+    monkeypatch.setitem(sys.modules, "wandb", FakeWandb())
     monkeypatch.setenv("WANDB_DISABLED", "false")
 
     code = train_main(

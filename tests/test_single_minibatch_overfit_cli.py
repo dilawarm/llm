@@ -42,11 +42,11 @@ def test_single_minibatch_overfit_training_loop(tmp_path: Path, monkeypatch: pyt
             """No-op"""
 
     class FakeWandb:
-        def init(self, *args: Any, **kwargs: Any) -> FakeRun:  # type: ignore[override]
+        def init(self, *args: Any, **kwargs: Any) -> FakeRun:
             return FakeRun()
 
     # Enable wandb by default
-    monkeypatch.setitem(sys.modules, "wandb", FakeWandb())  # type: ignore[arg-type]
+    monkeypatch.setitem(sys.modules, "wandb", FakeWandb())
     monkeypatch.delenv("WANDB_DISABLED", raising=False)
 
     torch.manual_seed(0)

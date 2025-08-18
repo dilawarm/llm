@@ -15,15 +15,13 @@ from llm.train.loop import Trainer, TrainingConfig
 
 def test_build_advanced_optimizer_allows_muon_without_dist(monkeypatch: pytest.MonkeyPatch) -> None:
     # Provide a fake Muon optimizer that does not require torch.distributed
-    created: dict[str, Any] = {}
-
     class FakeMuon:
         def __init__(self, param_groups: list[dict[str, Any]]) -> None:
-            created["groups"] = param_groups
+            self._param_groups: list[dict[str, Any]] = param_groups
 
         @property
-        def param_groups(self) -> list[dict[str, Any]]:  # type: ignore[override]
-            return created.get("groups", [])
+        def param_groups(self) -> list[dict[str, Any]]:
+            return self._param_groups
 
         def step(self) -> None:
             """No-op"""
@@ -43,7 +41,7 @@ def test_build_advanced_optimizer_allows_muon_without_dist(monkeypatch: pytest.M
     importlib.reload(opt_mod)
 
     model = HybridUNetTransformer(vocab_size=2048, d_model=128, n_heads=4, n_layers=16, seq_len=64)
-    opt, meta = opt_mod.build_advanced_optimizer(model, use_muon_preferred=True, allow_without_dist=True)  # type: ignore[arg-type]
+    opt, meta = opt_mod.build_advanced_optimizer(model, use_muon_preferred=True, allow_without_dist=True)
 
     # Should be our FakeMuon and contain muon-flagged groups
     assert opt.__class__.__name__ == "FakeMuon"
