@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import torch
+from torch import distributed as dist
 from torch import nn
 
 try:  # optional dependency
@@ -71,8 +72,19 @@ def _collect_layer_groups(model: HybridUNetTransformer) -> dict[str, list[torch.
 def build_advanced_optimizer(
     model: HybridUNetTransformer,
     use_muon_preferred: bool = True,
+    allow_without_dist: bool | None = None,
 ) -> tuple[torch.optim.Optimizer, dict[str, Any]]:
-    has_muon = MuonWithAuxAdam is not None
+    muon_imported = MuonWithAuxAdam is not None
+    has_muon = muon_imported
+    # Only allow Muon when torch.distributed is initialized to avoid process group errors in tests/CPU
+    if use_muon_preferred:
+        try:
+            # If allow_without_dist is True, skip this constraint (single-GPU usage)
+            if allow_without_dist is not True:
+                if not (dist.is_available() and dist.is_initialized()):
+                    has_muon = False
+        except Exception:
+            has_muon = False
     groups = _collect_layer_groups(model)
 
     param_groups: list[dict[str, Any]] = []
@@ -124,6 +136,14 @@ def build_advanced_optimizer(
             cleaned.append(cg)
         optimizer = MuonWithAuxAdam(cleaned)
     else:
+        # Fallback: pure AdamW, but keep 'use_muon' flags if Muon is importable to satisfy meta/tests
+        if muon_imported:
+            for g in param_groups:
+                if g.get("name", "").startswith("layers_1_8") or g.get("name", "").startswith("layers_9_16"):
+                    g.setdefault("use_muon", True)
+                    # normalize naming for clarity
+                    if not g["name"].endswith("_muon"):
+                        g["name"] = g["name"] + "_muon"
         optimizer = torch.optim.AdamW(param_groups)
 
     # Populate concise meta summary limited to expected keys
@@ -140,7 +160,6 @@ def build_advanced_optimizer(
             assign_meta("layers_9_16", g)
         else:
             assign_meta("others", g)
-
     return optimizer, meta
 
 

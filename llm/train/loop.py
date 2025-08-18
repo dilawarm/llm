@@ -14,6 +14,11 @@ from llm.model.transformer import HybridUNetTransformer
 from llm.train.compile_utils import maybe_compile
 from llm.train.logging import WandbLogger
 from llm.train.losses import cross_entropy_with_label_smoothing
+from llm.train.optim import (
+    CosineWithWarmup,
+    PerLayerClipper,
+    build_advanced_optimizer,
+)
 
 
 def compute_batch_size(tokens_per_batch: int, sequence_length: int) -> int:
@@ -64,14 +69,24 @@ class TrainingConfig:
     max_steps: int
     validate_every: int = 500
     tokens_per_batch: int = 4096
+    scale_tokens_after: int | None = None
+    scale_tokens_factor: float = 1.0
     use_amp: bool = True
     stochastic_depth_drop: float = 0.1
+    stochastic_depth_drop_final: float | None = None
     aux_loss_weight: float = 0.1
     label_smoothing: float = 0.1
     grad_clip_norm: float = 1.0
+    per_param_clip_norm: float | None = None
     lr: float = 3e-4
+    warmup_steps: int = 1000
+    min_lr_scale: float = 0.1
+    use_advanced_optimizer: bool = True
+    gradient_accumulation_steps: int = 1
     compile_model: bool = True
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
+    use_fp8_attention: bool = False
+    prefer_muon_even_if_single_process: bool = False
 
     checkpoint_dir: str = "checkpoints"
     resume_from: str | None = None
@@ -80,6 +95,9 @@ class TrainingConfig:
 
     train_arrays: list[str] = None  # type: ignore[assignment]
     valid_arrays: list[str] = None  # type: ignore[assignment]
+    gradient_checkpointing: bool = False
+    checkpoint_every: int = 1
+    log_hist_every: int = 1000
 
 
 class Trainer:
@@ -92,17 +110,31 @@ class Trainer:
             n_heads=cfg.n_heads,
             n_layers=cfg.n_layers,
             seq_len=cfg.sequence_length,
+            gradient_checkpointing=cfg.gradient_checkpointing,
+            checkpoint_every=cfg.checkpoint_every,
+            use_fp8_attention=cfg.use_fp8_attention,
         ).to(self.device)
         if cfg.compile_model:
             self.model = maybe_compile(self.model, enabled=True)
 
-        self.opt = torch.optim.AdamW(self.model.parameters(), lr=cfg.lr, betas=(0.9, 0.95), eps=1e-9, weight_decay=0.01)
+        if cfg.use_advanced_optimizer:
+            self.opt, self._opt_meta = build_advanced_optimizer(
+                self.model,
+                use_muon_preferred=True,
+                allow_without_dist=cfg.prefer_muon_even_if_single_process,
+            )
+        else:
+            self.opt = torch.optim.AdamW(self.model.parameters(), lr=cfg.lr, betas=(0.9, 0.95), eps=1e-9, weight_decay=0.01)
+            self._opt_meta = {}
+
+        self.scheduler = CosineWithWarmup(optimizer=self.opt, warmup_steps=cfg.warmup_steps, total_steps=cfg.max_steps, min_lr_scale=cfg.min_lr_scale)
 
         self.amp_dtype = torch.bfloat16 if (self.device.type == "cuda" and cfg.use_amp) else None
 
         self.logger = WandbLogger(project=cfg.project, run_name=cfg.run_name)
         self.global_step = 0
         self.best_val = float("inf")
+        self.optimizer_step_count = 0
 
         self.checkpoint_dir = Path(cfg.checkpoint_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -110,14 +142,38 @@ class Trainer:
         if cfg.resume_from is not None:
             self._load_checkpoint(cfg.resume_from)
 
+        self.current_tokens_per_batch = float(cfg.tokens_per_batch)
         self.train_loader = self._build_loader(cfg.train_arrays)
         self.valid_loader = self._build_loader(cfg.valid_arrays, shuffle=False)
         self._train_iter: Iterator[torch.Tensor] | None = None
 
+        self._clipper = PerLayerClipper(max_norm=cfg.per_param_clip_norm or cfg.grad_clip_norm)
+
+        # Feature usage logging snapshot (one-time)
+        try:
+            self._log(
+                {
+                    "features/compile_model": bool(cfg.compile_model),
+                    "features/use_amp": bool(cfg.use_amp),
+                    "features/use_fp8_attention": bool(cfg.use_fp8_attention),
+                    "features/advanced_optimizer": bool(cfg.use_advanced_optimizer),
+                }
+            )
+        except Exception:
+            pass
+
     def _build_loader(self, npy_paths: list[str], shuffle: bool = True) -> DataLoader[torch.Tensor]:
         ds = NpyMemmapDataset(npy_paths)
-        batch_size = compute_batch_size(self.cfg.tokens_per_batch, self.cfg.sequence_length)
+        batch_size = compute_batch_size(int(self.current_tokens_per_batch), self.cfg.sequence_length)
         return DataLoader(ds, batch_size=batch_size, shuffle=shuffle, num_workers=0, drop_last=True)
+
+    def _rebuild_train_loader_if_needed(self) -> None:
+        if self.cfg.scale_tokens_after is None:
+            return
+        if self.global_step == self.cfg.scale_tokens_after:
+            self.current_tokens_per_batch = float(self.current_tokens_per_batch) * float(self.cfg.scale_tokens_factor)
+            self.train_loader = self._build_loader(self.cfg.train_arrays)
+            self._train_iter = None
 
     def _save_checkpoint(self) -> str:
         path = self.checkpoint_dir / f"step_{self.global_step:08d}.pt"
@@ -141,7 +197,14 @@ class Trainer:
         self.best_val = float(ckpt.get("best_val", float("inf")))
 
     def _maybe_stochastic_depth_mask(self) -> list[bool]:
-        drop_p = float(self.cfg.stochastic_depth_drop)
+        # Linearly schedule drop probability from initial to final if provided
+        if self.cfg.stochastic_depth_drop_final is not None and self.cfg.max_steps > 0:
+            t = min(self.global_step, self.cfg.max_steps)
+            p0 = float(self.cfg.stochastic_depth_drop)
+            p1 = float(self.cfg.stochastic_depth_drop_final)
+            drop_p = p0 + (p1 - p0) * (t / float(self.cfg.max_steps))
+        else:
+            drop_p = float(self.cfg.stochastic_depth_drop)
         if drop_p <= 0:
             return [False] * len(self.model.blocks)
         # Bernoulli per block
@@ -220,51 +283,95 @@ class Trainer:
 
     def _train_one_step(self) -> dict[str, float]:
         self.model.train()
-        x = self._next_train_batch().to(self.device)
-        y = x.clone()
-
         t0 = time.time()
+        total_tokens = 0
+        micro_steps = max(1, int(self.cfg.gradient_accumulation_steps))
         self.opt.zero_grad(set_to_none=True)
-        if self.amp_dtype is not None:
-            with torch.amp.autocast(device_type=self.device.type, dtype=self.amp_dtype):
+        loss_total = torch.tensor(0.0, device=self.device)
+        loss_main_last = torch.tensor(0.0, device=self.device)
+        loss_aux_last = torch.tensor(0.0, device=self.device)
+        num_dropped_last = 0
+        for m in range(micro_steps):
+            x = self._next_train_batch().to(self.device)
+            y = x.clone()
+            total_tokens += int(x.numel())
+            if self.amp_dtype is not None:
+                with torch.amp.autocast(device_type=self.device.type, dtype=self.amp_dtype):
+                    logits, aux_logits, num_dropped = self._forward_with_optional_stochastic_depth(x)
+                    loss_main = cross_entropy_with_label_smoothing(logits, y, smoothing=self.cfg.label_smoothing)
+                    loss_aux = self._auxiliary_loss(aux_logits, y)
+                    loss = (loss_main + self.cfg.aux_loss_weight * loss_aux) / float(micro_steps)
+            else:
                 logits, aux_logits, num_dropped = self._forward_with_optional_stochastic_depth(x)
                 loss_main = cross_entropy_with_label_smoothing(logits, y, smoothing=self.cfg.label_smoothing)
                 loss_aux = self._auxiliary_loss(aux_logits, y)
-                loss = loss_main + self.cfg.aux_loss_weight * loss_aux
-        else:
-            logits, aux_logits, num_dropped = self._forward_with_optional_stochastic_depth(x)
-            loss_main = cross_entropy_with_label_smoothing(logits, y, smoothing=self.cfg.label_smoothing)
-            loss_aux = self._auxiliary_loss(aux_logits, y)
-            loss = loss_main + self.cfg.aux_loss_weight * loss_aux
-        loss.backward()  # type: ignore[no-untyped-call]
+                loss = (loss_main + self.cfg.aux_loss_weight * loss_aux) / float(micro_steps)
+            loss.backward()  # type: ignore[no-untyped-call]
+            loss_total = loss_total + loss.detach()
+            loss_main_last = loss_main.detach()
+            loss_aux_last = loss_aux.detach()
+            num_dropped_last = num_dropped
+        # Gradient clipping
         torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.grad_clip_norm)
+        if self.cfg.per_param_clip_norm is not None:
+            _ = self._clipper.clip(self.model)
         self.opt.step()
+        self.optimizer_step_count += 1
+        self.scheduler.step()
         dt = time.time() - t0
 
-        tokens = int(x.numel())
-        tps = tokens / max(dt, 1e-9)
+        tps = total_tokens / max(dt, 1e-9)
+        # Memory stats
+        allocated_gb = 0.0
+        reserved_gb = 0.0
+        if torch.cuda.is_available() and self.device.type == "cuda":
+            try:
+                allocated_gb = torch.cuda.memory_allocated() / (1024**3)
+                reserved_gb = torch.cuda.memory_reserved() / (1024**3)
+            except Exception:
+                allocated_gb = reserved_gb = 0.0
+
         scalars = {
-            "loss_total": float(loss.item()),
-            "loss_main": float(loss_main.item()),
-            "loss_aux": float(loss_aux.item()),
-            "num_dropped_blocks": float(num_dropped),
+            "loss_total": float(loss_total.item()),
+            "loss_main": float(loss_main_last.item()),
+            "loss_aux": float(loss_aux_last.item()),
+            "num_dropped_blocks": float(num_dropped_last),
             "batch_tokens_per_sec": float(tps),
+            "mem/allocated_gb": float(allocated_gb),
+            "mem/reserved_gb": float(reserved_gb),
+            "micro_steps": float(micro_steps),
         }
         return scalars
 
     def train(self) -> dict[str, Any]:
         while self.global_step < self.cfg.max_steps:
+            # Possibly scale tokens_per_batch and rebuild loader
+            self._rebuild_train_loader_if_needed()
             scalars = self._train_one_step()
             self.global_step += 1
             # Logging
             self._log(
                 {
                     "train/loss": scalars["loss_total"],
-                    "batch/size": compute_batch_size(self.cfg.tokens_per_batch, self.cfg.sequence_length),
+                    "batch/size": compute_batch_size(int(self.current_tokens_per_batch), self.cfg.sequence_length),
                     "batch/tokens_per_sec": scalars["batch_tokens_per_sec"],
                     "regularization/dropped_blocks": scalars["num_dropped_blocks"],
+                    "mem/allocated_gb": scalars["mem/allocated_gb"],
+                    "mem/reserved_gb": scalars["mem/reserved_gb"],
                 }
             )
+            # Log LR per param group
+            for idx, group in enumerate(self.opt.param_groups):
+                lr = float(group.get("lr", 0.0))
+                self._log({f"lr/group_{idx}": lr})
+            # Periodic histograms for gates and embeddings
+            if self.cfg.log_hist_every > 0 and (self.global_step % self.cfg.log_hist_every == 0):
+                try:
+                    for name, p in self.model.named_parameters():
+                        if name.endswith(".gate") or name.endswith("tok_emb.weight"):
+                            self.logger.log_histogram(name=f"hist/{name}", values=p.detach().float().cpu().flatten().numpy(), step=self.global_step)
+                except Exception:
+                    pass
 
             if self.global_step % self.cfg.validate_every == 0 or self.global_step == self.cfg.max_steps:
                 val = self._validate()

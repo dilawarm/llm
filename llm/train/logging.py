@@ -43,6 +43,19 @@ class WandbLogger:
         if self._enabled and self._run is not None:
             self._run.log(data, step=step)
 
+    def log_histogram(self, name: str, values: Any, step: int | None = None, bins: int = 64) -> None:
+        # Optional; only logs if wandb provides Histogram
+        if not self._enabled or self._run is None:
+            return
+        try:
+            Histogram = getattr(self._wandb, "Histogram", None)  # type: ignore[attr-defined]
+            if Histogram is None:
+                return
+            hist = Histogram(values=values, num_bins=bins)
+            self._run.log({name: hist}, step=step)
+        except Exception:
+            return
+
     def finish(self) -> None:
         if self._enabled and self._run is not None:
             self._run.finish()

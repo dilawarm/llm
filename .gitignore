@@ -163,3 +163,4 @@ cython_debug/
 training_data/
 cache/
 wandb/
+checkpoints/

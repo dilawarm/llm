@@ -12,15 +12,21 @@ from .layernorm import Fp32LayerNorm
 
 
 class TransformerBlock(nn.Module):
-    def __init__(self, d_model: int, n_heads: int, layer_index: int) -> None:
+    def __init__(self, d_model: int, n_heads: int, layer_index: int, use_fp8_attention: bool = False) -> None:
         super().__init__()
         self.ln1 = Fp32LayerNorm(d_model)
         self.ln2 = Fp32LayerNorm(d_model)
         if layer_index < 8:
-            self.attn: MultiHeadAttention | MultiQueryAttention = MultiHeadAttention(d_model=d_model, num_heads=n_heads, sliding_window=256, enable_flash=True)
+            self.attn: MultiHeadAttention | MultiQueryAttention = MultiHeadAttention(
+                d_model=d_model,
+                num_heads=n_heads,
+                sliding_window=256,
+                enable_flash=True,
+                use_fp8=use_fp8_attention,
+            )
             expansion = 4.0
         else:
-            self.attn = MultiQueryAttention(d_model=d_model, num_heads=n_heads, enable_flash=True)
+            self.attn = MultiQueryAttention(d_model=d_model, num_heads=n_heads, enable_flash=True, use_fp8=use_fp8_attention)
             expansion = 2.5
         self.ffn: nn.Module = SquaredReLUFFN(d_model=d_model, expansion=expansion)
 
@@ -42,16 +48,20 @@ class HybridUNetTransformer(nn.Module):
         seq_len: int,
         gradient_checkpointing: bool = False,
         checkpoint_every: int = 1,
+        use_fp8_attention: bool = False,
     ) -> None:
         super().__init__()
         self.vocab_size = vocab_size
         self.d_model = d_model
         self.seq_len = seq_len
+        self.use_fp8_attention = use_fp8_attention
         self.gradient_checkpointing = gradient_checkpointing
         self.checkpoint_every = max(1, int(checkpoint_every))
 
         self.tok_emb = nn.Embedding(vocab_size, d_model)
-        self.blocks = nn.ModuleList([TransformerBlock(d_model=d_model, n_heads=n_heads, layer_index=i) for i in range(n_layers)])
+        self.blocks = nn.ModuleList(
+            [TransformerBlock(d_model=d_model, n_heads=n_heads, layer_index=i, use_fp8_attention=use_fp8_attention) for i in range(n_layers)]
+        )
 
         # Mixers with named gate parameters so tests can find '.gate'
         class GatedMixer(nn.Module):
