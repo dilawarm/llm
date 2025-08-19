@@ -8,7 +8,7 @@ import torch
 TModule = TypeVar("TModule", bound=torch.nn.Module)
 
 
-def maybe_compile(model: TModule, enabled: bool = True, mode: str = "max-autotune", **kwargs: Any) -> TModule:
+def maybe_compile(model: TModule, enabled: bool = True, mode: str = "reduce-overhead", **kwargs: Any) -> TModule:
     """
     Compile the model with torch.compile when available.
 
@@ -21,7 +21,7 @@ def maybe_compile(model: TModule, enabled: bool = True, mode: str = "max-autotun
     if compile_fn is None:
         return model
     try:
-        compiled = compile_fn(model, mode=mode, **kwargs)
+        compiled = compile_fn(model, mode=mode, fullgraph=False, dynamic=True, **kwargs)
     except Exception:
         # Gracefully degrade if compilation fails (e.g., older torch or backend missing)
         return model

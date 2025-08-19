@@ -49,6 +49,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--gradient-checkpointing", action="store_true")
     parser.add_argument("--checkpoint-every", type=int, default=1)
     parser.add_argument("--log-hist-every", type=int, default=1000)
+    # Performance / dataloader flags
+    parser.add_argument("--num-workers", type=int, default=0)
+    parser.add_argument("--prefetch-batches", type=int, default=2)
+    parser.add_argument("--pin-memory", action="store_true")
+    parser.add_argument("--persistent-workers", action="store_true")
+    parser.add_argument("--non-blocking", action="store_true")
+    parser.add_argument("--auto-scale-batch", action="store_true")
+    parser.add_argument("--auto-scale-interval", type=int, default=50)
+    parser.add_argument("--target-mem-fraction", type=float, default=0.90)
+    parser.add_argument("--scale-up-factor", type=float, default=1.2)
 
     args = parser.parse_args(argv)
 
@@ -98,6 +108,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         log_hist_every=args.log_hist_every,
         use_fp8_attention=bool(args.use_fp8_attention),
         prefer_muon_even_if_single_process=bool(args.prefer_muon_single),
+        dataloader_num_workers=int(args.num_workers),
+        prefetch_batches=int(args.prefetch_batches),
+        pin_memory=bool(args.pin_memory),
+        persistent_workers=bool(args.persistent_workers),
+        non_blocking_transfer=bool(args.non_blocking),
+        auto_scale_batch=bool(args.auto_scale_batch),
+        auto_scale_interval=int(args.auto_scale_interval),
+        target_mem_fraction=float(args.target_mem_fraction),
+        scale_up_factor=float(args.scale_up_factor),
     )
 
     trainer = Trainer(cfg)

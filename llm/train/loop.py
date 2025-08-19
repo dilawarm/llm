@@ -101,11 +101,32 @@ class TrainingConfig:
     checkpoint_every: int = 1
     log_hist_every: int = 1000
 
+    # Performance and input pipeline tuning
+    dataloader_num_workers: int = 0
+    prefetch_batches: int = 2
+    pin_memory: bool = True
+    persistent_workers: bool = True
+    non_blocking_transfer: bool = True
+
+    # Automatic batch scaling to better use memory
+    auto_scale_batch: bool = False
+    auto_scale_interval: int = 50
+    target_mem_fraction: float = 0.90
+    scale_up_factor: float = 1.2
+
 
 class Trainer:
     def __init__(self, cfg: TrainingConfig) -> None:
         self.cfg = cfg
         self.device = torch.device(cfg.device)
+        # Enable TF32 for additional throughput on Ampere+/Hopper
+        if self.device.type == "cuda":
+            try:
+                torch.backends.cuda.matmul.allow_tf32 = True  # type: ignore[attr-defined]
+                torch.backends.cudnn.allow_tf32 = True  # type: ignore[attr-defined]
+                torch.backends.cudnn.benchmark = True  # type: ignore[attr-defined]
+            except Exception:
+                pass
         self.model = HybridUNetTransformer(
             vocab_size=cfg.vocab_size,
             d_model=cfg.d_model,
@@ -169,7 +190,26 @@ class Trainer:
     def _build_loader(self, npy_paths: list[str], shuffle: bool = True) -> DataLoader[torch.Tensor]:
         ds = NpyMemmapDataset(npy_paths)
         batch_size = compute_batch_size(int(self.current_tokens_per_batch), self.cfg.sequence_length)
-        return DataLoader(ds, batch_size=batch_size, shuffle=shuffle, num_workers=0, drop_last=True)
+        num_workers = int(self.cfg.dataloader_num_workers)
+        # prefetch_factor only valid when num_workers > 0
+        dl_kwargs: dict[str, Any] = {
+            "dataset": ds,
+            "batch_size": batch_size,
+            "shuffle": shuffle,
+            "num_workers": num_workers,
+            "drop_last": True,
+            "pin_memory": bool(self.cfg.pin_memory) if self.device.type == "cuda" else False,
+        }
+        if num_workers > 0:
+            dl_kwargs["prefetch_factor"] = int(max(2, self.cfg.prefetch_batches))
+            dl_kwargs["persistent_workers"] = bool(self.cfg.persistent_workers)
+        loader: DataLoader[torch.Tensor] = DataLoader(**dl_kwargs)  # type: ignore[arg-type]
+        # Attach attribute for tests to introspect
+        if num_workers > 0:
+            setattr(loader, "_prefetch_factor", int(max(2, self.cfg.prefetch_batches)))
+        else:
+            setattr(loader, "_prefetch_factor", 0)
+        return loader
 
     def _rebuild_train_loader_if_needed(self) -> None:
         if self.cfg.scale_tokens_after is None:
@@ -256,7 +296,7 @@ class Trainer:
 
     def _iter_batches(self, loader: DataLoader[torch.Tensor]) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
         for batch in loader:
-            x = batch.to(self.device, non_blocking=False)
+            x = batch.to(self.device, non_blocking=bool(self.cfg.non_blocking_transfer))
             y = x.clone()
             yield x, y
 
@@ -302,7 +342,7 @@ class Trainer:
         loss_aux_last = torch.tensor(0.0, device=self.device)
         num_dropped_last = 0
         for m in range(micro_steps):
-            x = self._next_train_batch().to(self.device)
+            x = self._next_train_batch().to(self.device, non_blocking=bool(self.cfg.non_blocking_transfer))
             y = x.clone()
             total_tokens += int(x.numel())
             if self.amp_dtype is not None:
@@ -339,8 +379,7 @@ class Trainer:
         reserved_gb = 0.0
         if torch.cuda.is_available() and self.device.type == "cuda":
             try:
-                allocated_gb = torch.cuda.memory_allocated() / (1024**3)
-                reserved_gb = torch.cuda.memory_reserved() / (1024**3)
+                allocated_gb, reserved_gb, _total_gb = self._memory_stats_gb()
             except Exception:
                 allocated_gb = reserved_gb = 0.0
 
@@ -406,6 +445,26 @@ class Trainer:
             if "grad/per_param_max" in scalars:
                 grad_dict["grad/per_param_max"] = float(scalars["grad/per_param_max"])
             self._log(grad_dict)
+
+            # Optionally scale up batch tokens to target memory utilization
+            if self.cfg.auto_scale_batch and (self.global_step % max(1, int(self.cfg.auto_scale_interval)) == 0):
+                try:
+                    alloc_gb, reserv_gb, total_gb = self._memory_stats_gb()
+                    frac = (reserv_gb / max(total_gb, 1e-6)) if total_gb > 0 else 0.0
+                    if frac < float(self.cfg.target_mem_fraction):
+                        new_tokens = float(self.current_tokens_per_batch) * float(self.cfg.scale_up_factor)
+                        # Guard against exploding batch; rely on OOM handler to shrink if too big
+                        self.current_tokens_per_batch = new_tokens
+                        self.train_loader = self._build_loader(self.cfg.train_arrays)
+                        self._train_iter = None
+                        self._log(
+                            {
+                                "auto_scale/tokens_per_batch": float(self.current_tokens_per_batch),
+                                "auto_scale/mem_fraction": float(frac),
+                            }
+                        )
+                except Exception:
+                    pass
             # Periodic histograms for gates and embeddings
             if self.cfg.log_hist_every > 0 and (self.global_step % self.cfg.log_hist_every == 0):
                 try:
@@ -423,3 +482,14 @@ class Trainer:
 
         self.logger.finish()
         return {"global_step": self.global_step, "best_val_loss": self.best_val}
+
+    # ---- Helpers ----
+    def _memory_stats_gb(self) -> tuple[float, float, float]:
+        """Return (allocated_gb, reserved_gb, total_gb) for CUDA device 0."""
+        if self.device.type != "cuda" or not torch.cuda.is_available():
+            return (0.0, 0.0, 0.0)
+        allocated = torch.cuda.memory_allocated() / (1024**3)
+        reserved = torch.cuda.memory_reserved() / (1024**3)
+        props = torch.cuda.get_device_properties(0)
+        total = float(getattr(props, "total_memory", 0) / (1024**3))
+        return (float(allocated), float(reserved), float(total))
