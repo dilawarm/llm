@@ -137,6 +137,8 @@ class Trainer:
         self.global_step = 0
         self.best_val = float("inf")
         self.optimizer_step_count = 0
+        # Exponential moving average for smoothed training loss
+        self._loss_ema: float | None = None
 
         self.checkpoint_dir = Path(cfg.checkpoint_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -319,10 +321,13 @@ class Trainer:
             loss_main_last = loss_main.detach()
             loss_aux_last = loss_aux.detach()
             num_dropped_last = num_dropped
-        # Gradient clipping
-        torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.grad_clip_norm)
+        # Gradient clipping and stats
+        total_gnorm = float(torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.grad_clip_norm))
+        per_param_max = None
         if self.cfg.per_param_clip_norm is not None:
-            _ = self._clipper.clip(self.model)
+            norms = self._clipper.clip(self.model)
+            if norms:
+                per_param_max = float(max(norms.values()))
         self.opt.step()
         self.optimizer_step_count += 1
         self.scheduler.step()
@@ -348,7 +353,10 @@ class Trainer:
             "mem/allocated_gb": float(allocated_gb),
             "mem/reserved_gb": float(reserved_gb),
             "micro_steps": float(micro_steps),
+            "grad/global_norm": float(total_gnorm),
         }
+        if per_param_max is not None:
+            scalars["grad/per_param_max"] = float(per_param_max)
         return scalars
 
     def train(self) -> dict[str, Any]:
@@ -372,6 +380,7 @@ class Trainer:
             self._log(
                 {
                     "train/loss": scalars["loss_total"],
+                    "train/loss_ema": (self._loss_ema if self._loss_ema is not None else scalars["loss_total"]),
                     "batch/size": compute_batch_size(int(self.current_tokens_per_batch), self.cfg.sequence_length),
                     "batch/tokens_per_sec": scalars["batch_tokens_per_sec"],
                     "regularization/dropped_blocks": scalars["num_dropped_blocks"],
@@ -379,10 +388,24 @@ class Trainer:
                     "mem/reserved_gb": scalars["mem/reserved_gb"],
                 }
             )
+            # Update EMA after logging the current raw value
+            try:
+                decay = 0.95
+                if self._loss_ema is None:
+                    self._loss_ema = float(scalars["loss_total"])
+                else:
+                    self._loss_ema = float(decay * self._loss_ema + (1.0 - decay) * float(scalars["loss_total"]))
+            except Exception:
+                pass
             # Log LR per param group
             for idx, group in enumerate(self.opt.param_groups):
                 lr = float(group.get("lr", 0.0))
                 self._log({f"lr/group_{idx}": lr})
+            # Log gradient stats if available
+            grad_dict: dict[str, float] = {"grad/global_norm": float(scalars.get("grad/global_norm", 0.0))}
+            if "grad/per_param_max" in scalars:
+                grad_dict["grad/per_param_max"] = float(scalars["grad/per_param_max"])
+            self._log(grad_dict)
             # Periodic histograms for gates and embeddings
             if self.cfg.log_hist_every > 0 and (self.global_step % self.cfg.log_hist_every == 0):
                 try:
