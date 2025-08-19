@@ -52,7 +52,9 @@ class NpyMemmapDataset(Dataset[torch.Tensor]):
                 row = idx - lo
                 arr = self._arrays[i]
                 x_np = arr[row]
-                # Ensure torch.long tensor without copy when possible
+                # Ensure writable array to avoid PyTorch warning/UB with non-writable memmap slices
+                if not x_np.flags.writeable:
+                    x_np = np.array(x_np, copy=True)
                 return torch.as_tensor(x_np, dtype=torch.long)
             lo = end
         raise IndexError(idx)
@@ -219,27 +221,33 @@ class Trainer:
         # We need logits and auxiliary logits at layer 8; implement via manual pass through blocks
         h = self.model.tok_emb(x)
         attn_mask = None
+        num_layers = len(self.model.blocks)
         skipped = self._maybe_stochastic_depth_mask()
         num_dropped = 0
         saves: list[torch.Tensor] = []
+        # Number of layers in the "down" path is capped by available layers
+        down_layers = min(8, num_layers)
         # Down path
-        for i in range(8):
+        for i in range(down_layers):
             if not skipped[i]:
                 h = self.model.blocks[i](h, attn_mask)
             else:
                 num_dropped += 1
             saves.append(h)
-        # Auxiliary logits at layer 8
-        h8 = h
-        aux_logits = self.model.lm_head(self.model.ln_f(h8))
-        # Up path
-        for i in range(8, len(self.model.blocks)):
+        # Auxiliary logits at the end of the down path
+        h_down = h
+        aux_logits = self.model.lm_head(self.model.ln_f(h_down))
+        # Up path (only if there are layers beyond the down path)
+        for i in range(down_layers, num_layers):
             if not skipped[i]:
                 h = self.model.blocks[i](h, attn_mask)
             else:
                 num_dropped += 1
-            mixer = self.model.mixers[i - 8]
-            h = mixer(saves[len(self.model.blocks) - 1 - i], h)
+            # Map to reverse skip connection index safely
+            if len(saves) > 0:
+                skip_idx = max(0, len(saves) - 1 - (i - down_layers))
+                mixer = self.model.mixers[i - down_layers]
+                h = mixer(saves[skip_idx], h)
         h = self.model.ln_f(h)
         logits = self.model.lm_head(h)
         return logits, aux_logits, num_dropped
@@ -347,7 +355,18 @@ class Trainer:
         while self.global_step < self.cfg.max_steps:
             # Possibly scale tokens_per_batch and rebuild loader
             self._rebuild_train_loader_if_needed()
-            scalars = self._train_one_step()
+            try:
+                scalars = self._train_one_step()
+            except torch.OutOfMemoryError:
+                # Automatic recovery: reduce tokens_per_batch by 50% (min 1 batch) and rebuild loader, then retry
+                reduced = max(1.0, float(self.current_tokens_per_batch) * 0.5)
+                if reduced >= float(self.current_tokens_per_batch) and self.train_loader.batch_size == 1:
+                    # Cannot reduce further; re-raise
+                    raise
+                self.current_tokens_per_batch = reduced
+                self.train_loader = self._build_loader(self.cfg.train_arrays)
+                self._train_iter = None
+                scalars = self._train_one_step()
             self.global_step += 1
             # Logging
             self._log(
