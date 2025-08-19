@@ -15,7 +15,6 @@ from llm.data.tokenizer import SimpleBPETokenizer, get_gpt2_tokenizer
 
 
 def test_tokenization_roundtrip() -> None:
-    # Import lazily to keep import errors tied to test failures (TDD)
     tok = get_gpt2_tokenizer()
 
     for text in _tiny_texts():
@@ -23,7 +22,6 @@ def test_tokenization_roundtrip() -> None:
         decoded = tok.decode(ids)
         assert isinstance(ids, list) and len(ids) > 0
         assert isinstance(decoded, str)
-        # If we have the real GPT-2 tokenizer, decoded text should roughly contain the words
         if not isinstance(tok, SimpleBPETokenizer):
             for word in text.split():
                 assert word.strip()[:3] in decoded, f"Word '{word}' missing after roundtrip"
@@ -36,7 +34,6 @@ def test_sequence_packing_shapes_and_content(tmp_path: Path) -> None:
     tok = get_gpt2_tokenizer()
     seq_len = 64
 
-    # Create a single long stream of token ids and then pack
     texts = _tiny_texts() * 5
     token_stream: list[int] = []
     for t in texts:
@@ -47,7 +44,6 @@ def test_sequence_packing_shapes_and_content(tmp_path: Path) -> None:
     assert packed.dtype == torch.long
     assert packed.shape[1] == seq_len
 
-    # Unpack and compare prefix equality with original (drop tail truncation)
     flat = packed.flatten().tolist()
     assert flat[: len(token_stream)] == token_stream[: len(flat)], "Packed tokens mismatch original prefix"
 
@@ -59,7 +55,6 @@ def test_async_dataloader_prefetch(tmp_path: Path) -> None:
     tok = get_gpt2_tokenizer()
     seq_len = 64
 
-    # Create a tiny temporary corpus file
     corpus_path = tmp_path / "tiny.txt"
     corpus_path.write_text("\n".join(_tiny_texts() * 100))
 
@@ -77,6 +72,4 @@ def test_async_dataloader_prefetch(tmp_path: Path) -> None:
     assert isinstance(batch, torch.Tensor)
     assert batch.shape == (8, seq_len)
 
-    # Ensure DataLoader is configured for prefetch (prefetch_factor >= 3)
-    # PyTorch exposes this on worker init args; we rely on our builder to set it
     assert getattr(loader, "_prefetch_factor", 0) >= 3

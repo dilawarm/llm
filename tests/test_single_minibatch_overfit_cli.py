@@ -14,13 +14,11 @@ from llm.train.loop import Trainer, TrainingConfig
 
 
 def _make_single_batch_arrays(tmp_path: Path, seq_len: int, batch_size: int) -> tuple[list[str], np.ndarray]:
-    # Create a small text and pack to npy
     corpus = tmp_path / "tiny.txt"
     corpus.write_text("hello world\n" * 1000, encoding="utf-8")
     tok = SimpleBPETokenizer(vocab_size=512)
     paths = tokenize_and_pack_to_npy([str(corpus)], tok, sequence_length=seq_len, output_dir=str(tmp_path / "cache"))
     assert paths, "Expected at least one npy file"
-    # Load first npy and construct an array with exactly `batch_size` rows by repeating the first row
     arr = np.load(paths[0], mmap_mode="r")
     assert arr.shape[1] == seq_len
     first = np.array(arr[0:1], copy=True)
@@ -31,7 +29,6 @@ def _make_single_batch_arrays(tmp_path: Path, seq_len: int, batch_size: int) -> 
 
 
 def test_single_minibatch_overfit_training_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Fake wandb to record logs
     calls: list[tuple[int | None, dict[str, Any]]] = []
 
     class FakeRun:
@@ -45,7 +42,6 @@ def test_single_minibatch_overfit_training_loop(tmp_path: Path, monkeypatch: pyt
         def init(self, *args: Any, **kwargs: Any) -> FakeRun:
             return FakeRun()
 
-    # Enable wandb by default
     monkeypatch.setitem(sys.modules, "wandb", FakeWandb())
     monkeypatch.delenv("WANDB_DISABLED", raising=False)
 
@@ -61,32 +57,29 @@ def test_single_minibatch_overfit_training_loop(tmp_path: Path, monkeypatch: pyt
         n_heads=4,
         n_layers=8,
         max_steps=600,
-        validate_every=10_000,  # avoid validation cost
-        tokens_per_batch=seq_len * batch_size,  # ensures batch_size rows consumed per step
-        use_amp=False,  # CLI default is off unless flag provided
+        validate_every=10_000,
+        tokens_per_batch=seq_len * batch_size,
+        use_amp=False,
         stochastic_depth_drop=0.0,
-        aux_loss_weight=0.0,  # hyperparameter override for overfit
-        label_smoothing=0.0,  # hyperparameter override for overfit
+        aux_loss_weight=0.0,
+        label_smoothing=0.0,
         grad_clip_norm=1.0,
-        compile_model=True,  # match train.py default (compile on; fallback safe)
+        compile_model=True,
         checkpoint_dir=str(tmp_path / "ckpt"),
         train_arrays=train_arrays,
         valid_arrays=train_arrays,
-        use_advanced_optimizer=True,  # match train.py default
-        use_fp8_attention=True,  # match feature toggle; gated internally on availability
-        # keep prefer_muon_even_if_single_process default (False) like CLI unless flag passed
+        use_advanced_optimizer=True,
+        use_fp8_attention=True,
     )
     trainer = Trainer(cfg)
     state = trainer.train()
     assert state["global_step"] == cfg.max_steps
 
-    # Inspect last logged training loss
     train_losses = [d["train/loss"] for _s, d in calls if "train/loss" in d]
     assert train_losses, "No training loss logged"
     final_loss = train_losses[-1]
     assert final_loss < 0.02, f"Final loss not near zero: {final_loss}"
 
-    # Verify feature flags were logged (compile, fp8, optimizer kind)
     feature_logs = [d for _s, d in calls if any(k.startswith("features/") for k in d.keys())]
     assert feature_logs, "No feature usage logs found"
     merged: dict[str, Any] = {}

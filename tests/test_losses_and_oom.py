@@ -38,7 +38,6 @@ def test_ce_with_smoothing_matches_torch(smoothing: float) -> None:
 
 
 def test_ce_does_not_allocate_dense_true_dist(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Guard against accidental use of torch.zeros_like inside the CE helper
     called: dict[str, int] = {"zeros_like": 0}
 
     original = torch.zeros_like
@@ -53,7 +52,6 @@ def test_ce_does_not_allocate_dense_true_dist(monkeypatch: pytest.MonkeyPatch) -
     targets = torch.randint(0, 128, (2, 3))
     _ = cross_entropy_with_label_smoothing(logits, targets, smoothing=0.1)
 
-    # Implementation should not rely on zeros_like to build a dense target
     assert called["zeros_like"] == 0
 
 
@@ -76,7 +74,7 @@ def test_trainer_recovers_after_cuda_oom(tmp_path: Path, monkeypatch: pytest.Mon
         n_layers=4,
         max_steps=2,
         validate_every=1,
-        tokens_per_batch=32 * 8,  # initial batch size 8
+        tokens_per_batch=32 * 8,
         scale_tokens_after=None,
         use_amp=False,
         gradient_accumulation_steps=1,
@@ -118,4 +116,4 @@ def test_trainer_recovers_after_cuda_oom(tmp_path: Path, monkeypatch: pytest.Mon
     after = tr.current_tokens_per_batch
 
     assert state["global_step"] >= 1
-    assert after < before  # halved upon OOM
+    assert after < before

@@ -43,7 +43,6 @@ def get_gpt2_tokenizer() -> TokenizerProtocol:
     if _transformers is None:
         return SimpleBPETokenizer()
 
-    # Treat as Any at runtime to avoid strict optional import typing issues
     hf_mod: Any = _transformers
     tok = hf_mod.GPT2TokenizerFast.from_pretrained("gpt2")
     tok.model_max_length = 1_000_000

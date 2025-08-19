@@ -49,7 +49,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--gradient-checkpointing", action="store_true")
     parser.add_argument("--checkpoint-every", type=int, default=1)
     parser.add_argument("--log-hist-every", type=int, default=1000)
-    # Performance / dataloader flags
     parser.add_argument("--num-workers", type=int, default=0)
     parser.add_argument("--prefetch-batches", type=int, default=2)
     parser.add_argument("--pin-memory", action="store_true")
@@ -62,7 +61,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
-    # Enable wandb by default; allow users to disable by setting WANDB_DISABLED
     os.environ.setdefault("WANDB_DISABLED", "false")
 
     project_root = Path(__file__).resolve().parents[2]

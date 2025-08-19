@@ -25,7 +25,6 @@ def _write_tiny_memmaps(tmpdir: Path, vocab_size: int, seq_len: int, rows: int =
 def test_dataloader_perf_flags_cuda(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     trains, valids = _write_tiny_memmaps(tmp_path, vocab_size=1024, seq_len=64)
 
-    # Disable wandb
     monkeypatch.setenv("WANDB_DISABLED", "true")
 
     cfg = TrainingConfig(
@@ -41,7 +40,6 @@ def test_dataloader_perf_flags_cuda(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         train_arrays=trains,
         valid_arrays=valids,
         compile_model=False,
-        # new perf fields
         dataloader_num_workers=8,
         prefetch_batches=4,
         pin_memory=True,
@@ -52,7 +50,6 @@ def test_dataloader_perf_flags_cuda(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     loader = tr.train_loader
     assert getattr(loader, "_prefetch_factor", 0) >= 4
     assert getattr(loader, "pin_memory", False)
-    # DataLoader exposes num_workers and persistent_workers attributes
     assert getattr(loader, "num_workers", 0) == 8
     assert getattr(loader, "persistent_workers", False) is True
 
@@ -61,7 +58,6 @@ def test_dataloader_perf_flags_cuda(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 def test_auto_scale_batch_increases_when_memory_available(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     trains, valids = _write_tiny_memmaps(tmp_path, vocab_size=1024, seq_len=64)
 
-    # Disable wandb
     monkeypatch.setenv("WANDB_DISABLED", "true")
 
     cfg = TrainingConfig(
@@ -87,9 +83,7 @@ def test_auto_scale_batch_increases_when_memory_available(tmp_path: Path, monkey
 
     tr = Trainer(cfg)
 
-    # Monkeypatch memory stats to simulate low utilization (< target), so we scale up
     def fake_mem_stats() -> tuple[float, float, float]:
-        # allocated_gb, reserved_gb, total_gb
         return (10.0, 20.0, 94.0)
 
     monkeypatch.setattr(tr, "_memory_stats_gb", fake_mem_stats, raising=True)

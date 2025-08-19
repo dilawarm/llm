@@ -20,7 +20,6 @@ def test_flash_attention_equivalence(batch: int, seq: int, d_model: int, heads: 
     torch.manual_seed(0)
     x = torch.randn(batch, seq, d_model)
 
-    # Same-weights comparison between math/flash backends
     mha_ref = MultiHeadAttention(d_model=d_model, num_heads=heads, sliding_window=None, enable_flash=False)
     mha_sdpa = MultiHeadAttention(d_model=d_model, num_heads=heads, sliding_window=None, enable_flash=True)
     mha_sdpa.load_state_dict(mha_ref.state_dict())
@@ -29,7 +28,6 @@ def test_flash_attention_equivalence(batch: int, seq: int, d_model: int, heads: 
     y_sdpa = mha_sdpa(x)
 
     assert y_ref.shape == y_sdpa.shape
-    # Allow small numeric diffs due to kernel differences
     assert torch.allclose(y_ref, y_sdpa, atol=5e-3, rtol=5e-3)
 
 
@@ -41,7 +39,6 @@ def test_flash_attention_speed_smoke() -> None:
     device = _device()
     x = torch.randn(8, 512, 1024, device=device, dtype=torch.bfloat16)
 
-    # Warmup and timing
     mha_eager = MultiHeadAttention(d_model=1024, num_heads=8, sliding_window=None, enable_flash=False).to(device)
     mha_flash = MultiHeadAttention(d_model=1024, num_heads=8, sliding_window=None, enable_flash=True).to(device)
 
@@ -63,7 +60,6 @@ def test_flash_attention_speed_smoke() -> None:
     torch.cuda.synchronize()
     t_flash = time.time() - t0
 
-    # Flash should not be slower than eager by a large margin; allow equal or faster
     assert t_flash <= t_eager * 1.10
 
 

@@ -21,7 +21,6 @@ class SquaredReLUFFN(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = self.w1(x)
         x = torch.relu(x)
-        # Clamp alpha for numerical stability during tests
         alpha = torch.clamp(self.alpha, 0.5, 4.0)
         x = torch.pow(x + 1e-6, alpha)
         x = self.w2(x)

@@ -29,7 +29,6 @@ class OpenWebTextDataset(Dataset[torch.Tensor]):
         self.tokenizer = tokenizer
         self.sequence_length = sequence_length
 
-        # Load and tokenize upfront for the CI-scale tests
         tokens: list[int] = []
         for path in files:
             with open(path, encoding="utf-8", errors="ignore") as f:
@@ -66,6 +65,5 @@ def build_dataloader(
         pin_memory=pin_memory,
         drop_last=True,
     )
-    # Attach attribute for tests to introspect
     setattr(loader, "_prefetch_factor", prefetch_batches)
     return loader

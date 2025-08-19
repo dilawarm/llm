@@ -119,7 +119,6 @@ class Trainer:
     def __init__(self, cfg: TrainingConfig) -> None:
         self.cfg = cfg
         self.device = torch.device(cfg.device)
-        # Enable TF32 for additional throughput on Ampere+/Hopper
         if self.device.type == "cuda":
             try:
                 torch.backends.cuda.matmul.allow_tf32 = True
@@ -158,7 +157,6 @@ class Trainer:
         self.global_step = 0
         self.best_val = float("inf")
         self.optimizer_step_count = 0
-        # Exponential moving average for smoothed training loss
         self._loss_ema: float | None = None
 
         self.checkpoint_dir = Path(cfg.checkpoint_dir)
@@ -174,7 +172,6 @@ class Trainer:
 
         self._clipper = PerLayerClipper(max_norm=cfg.per_param_clip_norm or cfg.grad_clip_norm)
 
-        # Feature usage logging snapshot (one-time)
         try:
             self._log(
                 {
@@ -191,7 +188,6 @@ class Trainer:
         ds = NpyMemmapDataset(npy_paths)
         batch_size = compute_batch_size(int(self.current_tokens_per_batch), self.cfg.sequence_length)
         num_workers = int(self.cfg.dataloader_num_workers)
-        # prefetch_factor only valid when num_workers > 0
         dl_kwargs: dict[str, Any] = {
             "dataset": ds,
             "batch_size": batch_size,
@@ -204,7 +200,6 @@ class Trainer:
             dl_kwargs["prefetch_factor"] = int(max(2, self.cfg.prefetch_batches))
             dl_kwargs["persistent_workers"] = bool(self.cfg.persistent_workers)
         loader: DataLoader[torch.Tensor] = DataLoader(**dl_kwargs)
-        # Attach attribute for tests to introspect
         if num_workers > 0:
             setattr(loader, "_prefetch_factor", int(max(2, self.cfg.prefetch_batches)))
         else:
@@ -267,25 +262,20 @@ class Trainer:
         skipped = self._maybe_stochastic_depth_mask()
         num_dropped = 0
         saves: list[torch.Tensor] = []
-        # Number of layers in the "down" path is capped by available layers
         down_layers = min(8, num_layers)
-        # Down path
         for i in range(down_layers):
             if not skipped[i]:
                 h = self.model.blocks[i](h, attn_mask)
             else:
                 num_dropped += 1
             saves.append(h)
-        # Auxiliary logits at the end of the down path
         h_down = h
         aux_logits = self.model.lm_head(self.model.ln_f(h_down))
-        # Up path (only if there are layers beyond the down path)
         for i in range(down_layers, num_layers):
             if not skipped[i]:
                 h = self.model.blocks[i](h, attn_mask)
             else:
                 num_dropped += 1
-            # Map to reverse skip connection index safely
             if len(saves) > 0:
                 skip_idx = max(0, len(saves) - 1 - (i - down_layers))
                 mixer = self.model.mixers[i - down_layers]
@@ -408,7 +398,6 @@ class Trainer:
                 # Automatic recovery: reduce tokens_per_batch by 50% (min 1 batch) and rebuild loader, then retry
                 reduced = max(1.0, float(self.current_tokens_per_batch) * 0.5)
                 if reduced >= float(self.current_tokens_per_batch) and self.train_loader.batch_size == 1:
-                    # Cannot reduce further; re-raise
                     raise
                 self.current_tokens_per_batch = reduced
                 self.train_loader = self._build_loader(self.cfg.train_arrays)
@@ -483,7 +472,6 @@ class Trainer:
         self.logger.finish()
         return {"global_step": self.global_step, "best_val_loss": self.best_val}
 
-    # ---- Helpers ----
     def _memory_stats_gb(self) -> tuple[float, float, float]:
         """Return (allocated_gb, reserved_gb, total_gb) for CUDA device 0."""
         if self.device.type != "cuda" or not torch.cuda.is_available():

@@ -23,7 +23,5 @@ def maybe_compile(model: TModule, enabled: bool = True, mode: str = "reduce-over
     try:
         compiled = compile_fn(model, mode=mode, fullgraph=False, dynamic=True, **kwargs)
     except Exception:
-        # Gracefully degrade if compilation fails (e.g., older torch or backend missing)
         return model
-    # torch.compile may return the same instance; still return it for call sites.
     return cast(TModule, compiled)

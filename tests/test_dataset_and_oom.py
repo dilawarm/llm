@@ -20,7 +20,6 @@ def _tiny_lines() -> list[str]:
 
 
 def test_memmap_dataset_tensor_conversion_emits_no_warning(tmp_path: Path) -> None:
-    # Create a tiny .npy via the same pipeline the CLI uses
     txt = tmp_path / "tiny.txt"
     txt.write_text("\n".join(_tiny_lines()), encoding="utf-8")
     tok = SimpleBPETokenizer(vocab_size=1024)
@@ -29,7 +28,6 @@ def test_memmap_dataset_tensor_conversion_emits_no_warning(tmp_path: Path) -> No
 
     ds = NpyMemmapDataset(npy_paths)
 
-    # Converting a memmap row to a tensor should not raise the non-writable warning
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
         t = ds[0]
@@ -40,7 +38,6 @@ def test_memmap_dataset_tensor_conversion_emits_no_warning(tmp_path: Path) -> No
 
 
 def test_oom_auto_recovers_by_reducing_tokens_per_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Prepare tiny arrays to keep runtime light; we will simulate OOM via monkeypatch
     txt = tmp_path / "tiny.txt"
     txt.write_text("\n".join(_tiny_lines() * 100), encoding="utf-8")
     tok = SimpleBPETokenizer(vocab_size=512)
@@ -54,7 +51,7 @@ def test_oom_auto_recovers_by_reducing_tokens_per_batch(tmp_path: Path, monkeypa
         n_layers=4,
         max_steps=3,
         validate_every=10,
-        tokens_per_batch=128,  # BS=4 initially
+        tokens_per_batch=128,
         use_amp=False,
         train_arrays=arrays,
         valid_arrays=arrays,
@@ -62,14 +59,12 @@ def test_oom_auto_recovers_by_reducing_tokens_per_batch(tmp_path: Path, monkeypa
     )
     tr = Trainer(cfg)
 
-    # Simulate first call raising CUDA OOM, second call succeeding
     calls: dict[str, int] = {"n": 0}
 
     def _oom_then_ok(self: Trainer) -> dict[str, float]:
         calls["n"] += 1
         if calls["n"] == 1:
             raise torch.OutOfMemoryError("CUDA out of memory simulated")
-        # Minimal valid scalars for train() loop
         return {
             "loss_total": 1.0,
             "loss_main": 1.0,
@@ -88,4 +83,4 @@ def test_oom_auto_recovers_by_reducing_tokens_per_batch(tmp_path: Path, monkeypa
     after = tr.current_tokens_per_batch
 
     assert state["global_step"] == cfg.max_steps
-    assert after < before  # trainer reduced tokens_per_batch after OOM
+    assert after < before

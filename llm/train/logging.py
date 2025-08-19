@@ -8,14 +8,12 @@ from typing import Any
 
 class WandbLogger:
     def __init__(self, project: str, run_name: str | None = None) -> None:
-        # Honor explicit disable flag from environment
         if os.environ.get("WANDB_DISABLED", "").lower() in {"1", "true", "yes"}:
             self._wandb = None
             self._run = None
             self._enabled = False
             return
 
-        # Resolve wandb dynamically to allow tests to monkeypatch sys.modules
         wb = sys.modules.get("wandb")
         if wb is None:
             try:
@@ -26,11 +24,9 @@ class WandbLogger:
         if wb is not None:
             self._wandb = wb
             try:
-                # defer attribute typing to runtime
                 self._run = self._wandb.init(project=project, name=run_name)
                 self._enabled = True
             except Exception:
-                # If init fails (e.g., missing API key/no-tty), fall back to disabled no-op
                 self._wandb = None
                 self._run = None
                 self._enabled = False
@@ -44,7 +40,6 @@ class WandbLogger:
             self._run.log(data, step=step)
 
     def log_histogram(self, name: str, values: Any, step: int | None = None, bins: int = 64) -> None:
-        # Optional; only logs if wandb provides Histogram
         if not self._enabled or self._run is None:
             return
         try:

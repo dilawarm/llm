@@ -14,7 +14,6 @@ from llm.train.loop import Trainer, TrainingConfig
 
 
 def test_build_advanced_optimizer_allows_muon_without_dist(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Provide a fake Muon optimizer that does not require torch.distributed
     class FakeMuon:
         def __init__(self, param_groups: list[dict[str, Any]]) -> None:
             self._param_groups: list[dict[str, Any]] = param_groups
@@ -35,15 +34,12 @@ def test_build_advanced_optimizer_allows_muon_without_dist(monkeypatch: pytest.M
         def load_state_dict(self, _: dict[str, Any]) -> None:
             pass
 
-    # Monkeypatch the symbol that build_advanced_optimizer imports
     monkeypatch.setitem(sys.modules, "muon", type("_M", (), {"MuonWithAuxAdam": FakeMuon}))
-    # Re-import the module to pick up the fake
     importlib.reload(opt_mod)
 
     model = HybridUNetTransformer(vocab_size=2048, d_model=128, n_heads=4, n_layers=16, seq_len=64)
     opt, meta = opt_mod.build_advanced_optimizer(model, use_muon_preferred=True, allow_without_dist=True)
 
-    # Should be our FakeMuon and contain muon-flagged groups
     assert opt.__class__.__name__ == "FakeMuon"
     assert any(g.get("use_muon", False) for g in opt.param_groups)
     assert {"embeddings", "layers_1_8", "layers_9_16", "lm_head", "others"}.issuperset(meta.keys())
@@ -58,21 +54,16 @@ def test_model_configures_attention_fp8_flags() -> None:
         seq_len=64,
         use_fp8_attention=True,
     )
-    # Layers 1-8 are MHA, 9-16 are MQA
     for _i, block in enumerate(model.blocks):
         attn = block.attn
         assert hasattr(attn, "use_fp8")
-        # On CPU, fp8 availability is False; flag should still be set by constructor request
-        # but the attention modules internally gate with is_fp8_available()
         requested = True
         actual_flag = getattr(attn, "use_fp8")
         assert actual_flag in (requested, False)
 
 
 def test_training_loop_runs_with_fp8_flag_on_cpu(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Disable wandb
     monkeypatch.setenv("WANDB_DISABLED", "true")
-    # Tiny arrays via tokenizer fallback
     corpus = tmp_path / "tiny.txt"
     corpus.write_text("hello world\n" * 200, encoding="utf-8")
     tok = SimpleBPETokenizer(vocab_size=512)

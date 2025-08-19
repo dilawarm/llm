@@ -11,10 +11,8 @@ from llm.train.optim import build_layerwise_optimizers
 def test_layerwise_optimizers_grouping() -> None:
     model = HybridUNetTransformer(vocab_size=1000, d_model=128, n_heads=4, n_layers=16, seq_len=64)
     opt_dict = build_layerwise_optimizers(model)
-    # Validate keys and lr assignments
     assert {"embeddings", "layers_1_8", "layers_9_16", "lm_head"} == set(opt_dict.keys())
 
-    # Extract lrs
     lrs = {k: v.param_groups[0]["lr"] for k, v in opt_dict.items()}
     assert lrs["embeddings"] == pytest.approx(2e-3)
     assert lrs["layers_1_8"] == pytest.approx(8e-4)
@@ -23,7 +21,6 @@ def test_layerwise_optimizers_grouping() -> None:
 
 
 def test_wandb_logging_smoke(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Provide a fake wandb module via sys.modules
     calls: dict[str, dict[str, float]] = {}
 
     class FakeRun:

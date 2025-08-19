@@ -21,7 +21,6 @@ def test_rope_embeddings_shapes_and_rotation() -> None:
     k = torch.randn(2, 4, 16, d)
     q2, k2 = rope.apply_rope(q, k)
     assert q2.shape == q.shape and k2.shape == k.shape
-    # Norms should be preserved by rotation
     assert torch.allclose(q.norm(dim=-1), q2.norm(dim=-1), atol=1e-5, rtol=1e-4)
     assert torch.allclose(k.norm(dim=-1), k2.norm(dim=-1), atol=1e-5, rtol=1e-4)
 
@@ -44,7 +43,6 @@ def test_squared_relu_ffn_backward() -> None:
     x = torch.randn(4, 16, d_model, requires_grad=True)
     y = ffn(x).sum()
     y.backward()
-    # Ensure gradients flow and alpha is learnable
     assert x.grad is not None
     assert hasattr(ffn, "alpha") and ffn.alpha.requires_grad
 
@@ -61,7 +59,6 @@ def test_unet_skip_connections_and_gating() -> None:
     logits = model(x)
     assert logits.shape == (2, 64, 50257)
 
-    # Check gates initialized near 0.1
     gates = [p for n, p in model.named_parameters() if n.endswith(".gate")]
     assert len(gates) == 8
     for g in gates:
@@ -88,7 +85,6 @@ def test_single_batch_overfit() -> None:
     for _ in range(600):
         opt.zero_grad(set_to_none=True)
         logits = model(x)
-        # No label smoothing for overfit test so the minimum loss can approach zero
         loss = cross_entropy_with_label_smoothing(logits, y, smoothing=0.0)
         loss.backward()  # type: ignore[no-untyped-call]
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)

@@ -40,7 +40,6 @@ class MultiHeadAttention(nn.Module):
         self.sliding_window = sliding_window
         self.enable_flash = enable_flash
         self.use_fp8 = use_fp8 and is_fp8_available()
-        # Initialize Transformer Engine MHA when FP8 path is enabled
         self._te_mha = None
         if self.use_fp8 and te is not None:
             # TE handles QKV and output projections internally
@@ -55,7 +54,6 @@ class MultiHeadAttention(nn.Module):
     def forward(self, x: torch.Tensor, attn_mask: torch.Tensor | None = None) -> torch.Tensor:
         b, t, d = x.shape
         input_dtype = x.dtype
-        # Fast path: FP8 with Transformer Engine
         if self.use_fp8 and self._te_mha is not None:
             # TE expects [seq, batch, hidden]
             hidden_states = x.transpose(0, 1).contiguous()
@@ -110,7 +108,6 @@ class MultiQueryAttention(nn.Module):
         self.use_fp8 = use_fp8 and is_fp8_available()
         self._te_mha = None
         if self.use_fp8 and te is not None:
-            # Use TE MHA configured for MQA (GQA with 1 group)
             self._te_mha = te.MultiheadAttention(
                 hidden_size=d_model,
                 num_attention_heads=num_heads,
@@ -161,14 +158,12 @@ def _sdpa(
     On CPU, just call SDPA normally.
     """
     if q.is_cuda:
-        # Ensure supported dtype for flash kernel
         original_dtype = q.dtype
         needs_cast = enable_flash and original_dtype not in (torch.float16, torch.bfloat16)
         if needs_cast:
             target_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
             q, k, v = q.to(target_dtype), k.to(target_dtype), v.to(target_dtype)
 
-        # Select backend explicitly for type-safe control
         backend = SDPBackend.FLASH_ATTENTION if enable_flash else SDPBackend.MATH
         with sdpa_kernel(backend):
             out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, dropout_p=0.0, is_causal=is_causal)

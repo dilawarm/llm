@@ -23,7 +23,6 @@ def _tiny_corpus(path: Path) -> None:
 
 
 def test_cli_train_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Prepare cached arrays
     train_txt = tmp_path / "train.txt"
     valid_txt = tmp_path / "valid.txt"
     _tiny_corpus(train_txt)
@@ -32,7 +31,6 @@ def test_cli_train_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     train_arrays = tokenize_and_pack_to_npy([str(train_txt)], tok, sequence_length=32, output_dir=str(tmp_path / "cache" / "train"))
     valid_arrays = tokenize_and_pack_to_npy([str(valid_txt)], tok, sequence_length=32, output_dir=str(tmp_path / "cache" / "valid"))
 
-    # Fake wandb module with Histogram support
     calls: list[tuple[int | None, dict[str, Any]]] = []
 
     class FakeRun:
@@ -87,7 +85,6 @@ def test_cli_train_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         ]
     )
     assert code == 0
-    # Ensure histogram logs occurred at least once
     has_hist = any(any(k.startswith("hist/") for k in d.keys()) for _s, d in calls)
     assert has_hist
 
@@ -108,7 +105,7 @@ def test_gradient_accumulation_and_dynamic_scaling(tmp_path: Path, monkeypatch: 
         n_layers=8,
         max_steps=3,
         validate_every=10,
-        tokens_per_batch=64,  # BS=2
+        tokens_per_batch=64,
         scale_tokens_after=2,
         scale_tokens_factor=2.0,
         gradient_accumulation_steps=2,
@@ -118,11 +115,9 @@ def test_gradient_accumulation_and_dynamic_scaling(tmp_path: Path, monkeypatch: 
         compile_model=False,
     )
     tr = Trainer(cfg)
-    # Before training
     bs_before = tr.train_loader.batch_size
     state = tr.train()
     bs_after = tr.train_loader.batch_size
     assert state["global_step"] == 3
     assert bs_before == 2
-    # After scaling by factor 2, tokens_per_batch doubles -> batch size doubles
     assert bs_after == 4

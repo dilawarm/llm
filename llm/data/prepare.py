@@ -29,7 +29,6 @@ def tokenize_and_pack_to_npy(
 
     written: list[str] = []
     for fp in text_files:
-        # Tokenize all non-empty lines in this file
         token_stream: list[int] = []
         with open(fp, encoding="utf-8", errors="ignore") as f:
             for line in f:
@@ -45,7 +44,6 @@ def tokenize_and_pack_to_npy(
         if packed.numel() == 0:
             continue
 
-        # Convert to numpy int64 for zero-copy compatibility with PyTorch and memmap
         arr = packed.cpu().numpy().astype(np.int64, copy=False)
         out_path = out / (Path(fp).stem + ".npy")
         np.save(out_path, arr)

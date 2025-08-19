@@ -40,20 +40,17 @@ def test_pretokenize_and_cache_npy(tmp_path: Path) -> None:
         arr = np.load(p, mmap_mode="r")
         assert arr.dtype == np.int64
         assert arr.ndim == 2 and arr.shape[1] == 16
-        # sanity: file should be reasonably small for tiny test corpus
+
         st = Path(p).stat()
         assert st.st_size < 10 * 1024 * 1024
 
 
 def test_dynamic_batch_size_from_tokens_per_batch() -> None:
-    # 64 tokens/batch with seq_len 32 -> batch size 2
     assert compute_batch_size(tokens_per_batch=64, sequence_length=32) == 2
-    # Minimum 1
     assert compute_batch_size(tokens_per_batch=1, sequence_length=128) == 1
 
 
 def test_training_loop_end_to_end_small(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Fake wandb to capture logs
     calls: dict[str, Any] = {"logs": []}
 
     class FakeRun:
@@ -66,7 +63,6 @@ def test_training_loop_end_to_end_small(tmp_path: Path, monkeypatch: pytest.Monk
     fake_wandb = type("NS", (), {"init": lambda *a, **k: FakeRun()})()
     monkeypatch.setitem(sys.modules, "wandb", fake_wandb)
 
-    # Prepare tiny cached npy arrays for train and valid
     train_txt = tmp_path / "train.txt"
     valid_txt = tmp_path / "valid.txt"
     _write_corpus(train_txt)
@@ -86,7 +82,7 @@ def test_training_loop_end_to_end_small(tmp_path: Path, monkeypatch: pytest.Monk
         n_layers=8,
         max_steps=6,
         validate_every=2,
-        tokens_per_batch=128,  # batch size 4
+        tokens_per_batch=128,
         use_amp=False,
         stochastic_depth_drop=0.0,
         aux_loss_weight=0.1,
@@ -94,21 +90,18 @@ def test_training_loop_end_to_end_small(tmp_path: Path, monkeypatch: pytest.Monk
         train_arrays=train_arrays,
         valid_arrays=valid_arrays,
         compile_model=False,
-        # CPU in CI
     )
     trainer = Trainer(cfg)
     state = trainer.train()
 
     assert state["global_step"] == cfg.max_steps
     assert state["best_val_loss"] > 0.0
-    # Ensure logs captured core metrics
     flat = {k for _step, d in calls["logs"] for k in d.keys()}
     assert {"train/loss", "batch/tokens_per_sec", "batch/size"}.issubset(flat)
-    assert any("val/loss" in d for _s, d in calls["logs"])  # some validation logs
+    assert any("val/loss" in d for _s, d in calls["logs"])
 
 
 def test_auxiliary_loss_and_stochastic_depth_reporting(tmp_path: Path) -> None:
-    # Create tiny npy arrays
     corpus = tmp_path / "tiny.txt"
     _write_corpus(corpus)
     tok = SimpleBPETokenizer(vocab_size=512)
@@ -122,22 +115,19 @@ def test_auxiliary_loss_and_stochastic_depth_reporting(tmp_path: Path) -> None:
         n_layers=8,
         max_steps=1,
         validate_every=100,
-        tokens_per_batch=64,  # batch size 2
+        tokens_per_batch=64,
         use_amp=False,
-        stochastic_depth_drop=1.0,  # force dropping
+        stochastic_depth_drop=1.0,
         aux_loss_weight=0.1,
         checkpoint_dir=str(tmp_path / "ckpts"),
         train_arrays=arrays,
         valid_arrays=arrays,
         compile_model=False,
-        # CPU in CI
     )
     trainer = Trainer(cfg)
-    # Run a single step and capture returned scalars
     scalars = trainer._train_one_step()
     assert scalars["loss_aux"] >= 0.0
     assert scalars["num_dropped_blocks"] >= 1
-    # Weighted total loss calculation
     assert torch.isclose(
         torch.tensor(scalars["loss_total"]),
         torch.tensor(scalars["loss_main"]) + cfg.aux_loss_weight * torch.tensor(scalars["loss_aux"]),
@@ -146,7 +136,6 @@ def test_auxiliary_loss_and_stochastic_depth_reporting(tmp_path: Path) -> None:
 
 
 def test_checkpoint_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Fake wandb to avoid network
     class FakeRun:
         def log(self, data: dict[str, Any], step: int | None = None) -> None:
             pass
@@ -157,7 +146,6 @@ def test_checkpoint_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     fake_wandb = type("NS", (), {"init": lambda *a, **k: FakeRun()})()
     monkeypatch.setitem(sys.modules, "wandb", fake_wandb)
 
-    # Arrays
     corpus = tmp_path / "tiny.txt"
     _write_corpus(corpus)
     tok = SimpleBPETokenizer(vocab_size=512)
@@ -180,12 +168,10 @@ def test_checkpoint_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         train_arrays=arrays,
         valid_arrays=arrays,
         compile_model=False,
-        # CPU in CI
     )
     trainer1 = Trainer(cfg1)
     trainer1.train()
 
-    # Resume
     latest = sorted(ckpt_dir.glob("step_*.pt"))[-1]
     cfg2 = TrainingConfig(**{**cfg1.__dict__, "max_steps": 5, "resume_from": str(latest)})
     trainer2 = Trainer(cfg2)

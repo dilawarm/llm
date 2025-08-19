@@ -9,7 +9,7 @@ import torch
 from torch import distributed as dist
 from torch import nn
 
-try:  # optional dependency
+try:
     from muon import MuonWithAuxAdam  # type: ignore
 except Exception:  # pragma: no cover - optional
     MuonWithAuxAdam = None
@@ -76,10 +76,8 @@ def build_advanced_optimizer(
 ) -> tuple[torch.optim.Optimizer, dict[str, Any]]:
     muon_imported = MuonWithAuxAdam is not None
     has_muon = muon_imported
-    # Only allow Muon when torch.distributed is initialized to avoid process group errors in tests/CPU
     if use_muon_preferred:
         try:
-            # If allow_without_dist is True, skip this constraint (single-GPU usage)
             if allow_without_dist is not True:
                 if not (dist.is_available() and dist.is_initialized()):
                     has_muon = False
@@ -141,12 +139,10 @@ def build_advanced_optimizer(
             for g in param_groups:
                 if g.get("name", "").startswith("layers_1_8") or g.get("name", "").startswith("layers_9_16"):
                     g.setdefault("use_muon", True)
-                    # normalize naming for clarity
                     if not g["name"].endswith("_muon"):
                         g["name"] = g["name"] + "_muon"
         optimizer = torch.optim.AdamW(param_groups)
 
-    # Populate concise meta summary limited to expected keys
     def assign_meta(key: str, g: dict[str, Any]) -> None:
         meta[key] = {k: v for k, v in g.items() if k not in {"params", "name"}}
 

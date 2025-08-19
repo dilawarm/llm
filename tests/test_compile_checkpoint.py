@@ -31,8 +31,6 @@ def test_torch_compile_forward_equivalence() -> None:
         y_eager = eager(x)
         y_comp = compiled(x)
     assert y_eager.shape == y_comp.shape
-    # Allow minor numerical differences introduced by compiler backends
-    # Use a small absolute tolerance only; shapes already matched
     assert torch.max(torch.abs(y_eager - y_comp)).item() < 5e-3
 
 
@@ -69,8 +67,6 @@ def test_gradient_checkpointing_forward_backward_equivalence() -> None:
     loss_ref.backward()
     loss_ckpt.backward()
 
-    # Compare global gradient norms for numerical equivalence under recomputation.
-    # Allow looser tolerance because recomputation can change numerics.
     ref_norm = torch.sqrt(
         sum(
             ((p.grad.detach() ** 2).sum() for p in m_ref.parameters() if p.grad is not None),
@@ -85,7 +81,6 @@ def test_gradient_checkpointing_forward_backward_equivalence() -> None:
     )
     ratio = (ckpt_norm / ref_norm).item()
     assert torch.isfinite(ref_norm) and torch.isfinite(ckpt_norm)
-    # Gradient norm ratio should be within a reasonable bound
     assert 0.5 <= ratio <= 2.0
 
 

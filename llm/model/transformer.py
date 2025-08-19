@@ -63,7 +63,6 @@ class HybridUNetTransformer(nn.Module):
             [TransformerBlock(d_model=d_model, n_heads=n_heads, layer_index=i, use_fp8_attention=use_fp8_attention) for i in range(n_layers)]
         )
 
-        # Mixers with named gate parameters so tests can find '.gate'
         class GatedMixer(nn.Module):
             def __init__(self, d_model: int) -> None:
                 super().__init__()
