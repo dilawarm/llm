@@ -13,7 +13,7 @@ install:
 	uv lock
 	uv sync
 
-check: ruff mypy
+check: ruff mypy test
 
 ruff:
 	@echo "============================== Linting and Formatting check ==================="

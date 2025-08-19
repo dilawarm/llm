@@ -23,8 +23,18 @@ name = "llm"
 dynamic = ["version"]
 description = "Project description"
 readme = "README.md"
-requires-python = ">=3.13"
-dependencies = []
+requires-python = ">=3.13.7"
+dependencies = [
+    "muon-optimizer",
+    "numpy>=2.3.2",
+    "torch>=2.8.0",
+    "transformer-engine[pytorch]>=2.6.0.post1; sys_platform != 'darwin'",
+    "transformers>=4.55.0",
+    "wandb>=0.21.1",
+]
+
+[project.scripts]
+pretokenize-owt = "llm.cli.pretokenize:main"
 
 [tool.uv]
 native-tls = true
@@ -45,5 +55,8 @@ reinstall-package = ["ruff"]
 required-version = ">=0.7.2"
 
 [tool.uv.pip]
-python-version = "3.13"
+python-version = "3.13.7"
 reinstall-package = ["ruff"]
+
+[tool.uv.sources]
+muon-optimizer = { git = "https://github.com/KellerJordan/Muon" }

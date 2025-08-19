@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import pytest
+import torch
+
+from llm.model.transformer import HybridUNetTransformer
+from llm.train.optim import (
+    CosineWithWarmup,
+    PerLayerClipper,
+    build_advanced_optimizer,
+)
+
+
+def _tiny_model() -> HybridUNetTransformer:
+    return HybridUNetTransformer(vocab_size=2048, d_model=128, n_heads=4, n_layers=16, seq_len=64)
+
+
+def _has_muon() -> bool:
+    try:
+        import muon  # type: ignore  # noqa: F401, PLC0415
+
+        return True
+    except Exception:
+        return False
+
+
+def test_build_advanced_optimizer_muon_or_fallback() -> None:
+    model = _tiny_model()
+
+    opt, meta = build_advanced_optimizer(model, use_muon_preferred=True)
+
+    assert {"embeddings", "layers_1_8", "layers_9_16", "lm_head", "others"}.issuperset(meta.keys())
+
+    group_lrs: dict[str, float] = {g.get("name", str(i)): g["lr"] for i, g in enumerate(opt.param_groups)}
+    assert any(abs(lr - 8e-4) < 1e-9 for lr in group_lrs.values())
+    assert any(abs(lr - 6e-4) < 1e-9 for lr in group_lrs.values())
+    assert any(abs(lr - 2e-3) < 1e-9 for lr in group_lrs.values())
+    assert any(abs(lr - 4e-4) < 1e-9 for lr in group_lrs.values())
+
+    has_muon = _has_muon()
+    if has_muon:
+        assert any(g.get("use_muon", False) for g in opt.param_groups)
+    else:
+        assert not any(g.get("use_muon", False) for g in opt.param_groups)
+
+
+def test_scheduler_warmup_and_cosine_decay() -> None:
+    model = _tiny_model()
+    opt, _ = build_advanced_optimizer(model, use_muon_preferred=False)
+
+    base_lrs = [g["lr"] for g in opt.param_groups]
+    total_steps = 100
+    warmup = 10
+    sched = CosineWithWarmup(optimizer=opt, warmup_steps=warmup, total_steps=total_steps)
+
+    sched.step()
+    lrs_step1 = [g["lr"] for g in opt.param_groups]
+    for lr, base in zip(lrs_step1, base_lrs, strict=True):
+        assert lr == pytest.approx(base * (1 / warmup))
+
+    for _ in range(total_steps - warmup):
+        sched.step()
+    final_lrs = [g["lr"] for g in opt.param_groups]
+    for lr, base in zip(final_lrs, base_lrs, strict=True):
+        assert lr < base
+
+
+def test_per_layer_gradient_clipping_effectiveness() -> None:
+    torch.manual_seed(123)
+    model = _tiny_model()
+    for name, p in model.named_parameters():
+        if p.requires_grad:
+            p.grad = torch.randn_like(p) * 1e3
+
+    clipper = PerLayerClipper(max_norm=0.5)
+    norms = clipper.clip(model)
+
+    assert norms, "No norms recorded; expected at least embeddings/layers/lm_head"
+    for mod_name, norm in norms.items():
+        assert norm <= 0.55, f"{mod_name} norm not clipped: {norm}"
