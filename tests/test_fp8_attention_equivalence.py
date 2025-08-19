@@ -27,7 +27,7 @@ def test_te_mha_matches_sdpa_reference_outputs(batch: int, seq: int, d_model: in
     with torch.no_grad():
         y_te = mha(x)
 
-    hidden_states = x.transpose(0, 1).contiguous()  # [S, B, D]
+    hidden_states = x.transpose(0, 1).contiguous()
     q_lin = F.linear(
         hidden_states,
         getattr(te_mha.qkv, "query_weight"),
@@ -45,12 +45,12 @@ def test_te_mha_matches_sdpa_reference_outputs(batch: int, seq: int, d_model: in
     )
     q, k, v = q_lin, k_lin, v_lin
     head_dim = d_model // heads
-    q = q.view(seq, batch, heads, head_dim).permute(1, 2, 0, 3).contiguous()  # [B, H, S, Hd]
+    q = q.view(seq, batch, heads, head_dim).permute(1, 2, 0, 3).contiguous()
     k = k.view(seq, batch, heads, head_dim).permute(1, 2, 0, 3).contiguous()
     v = v.view(seq, batch, heads, head_dim).permute(1, 2, 0, 3).contiguous()
-    y_ctx = F.scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=True)  # [B,H,S,Hd]
-    y_ctx = y_ctx.permute(2, 0, 1, 3).contiguous().view(seq, batch, d_model)  # [S,B,D]
-    y_ref = F.linear(y_ctx, te_mha.proj.weight, te_mha.proj.bias).transpose(0, 1).contiguous()  # [B,S,D]
+    y_ctx = F.scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=True)
+    y_ctx = y_ctx.permute(2, 0, 1, 3).contiguous().view(seq, batch, d_model)
+    y_ref = F.linear(y_ctx, te_mha.proj.weight, te_mha.proj.bias).transpose(0, 1).contiguous()
 
     assert y_te.shape == y_ref.shape
     assert torch.allclose(y_te, y_ref, atol=5e-2, rtol=5e-2)

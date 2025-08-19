@@ -7,7 +7,7 @@ from torch.nn.attention import SDPBackend, sdpa_kernel
 
 try:
     import transformer_engine.pytorch as te  # type: ignore
-except Exception:  # pragma: no cover - optional dep
+except Exception:  # pragma: no cover
     te = None
 
 from typing import cast

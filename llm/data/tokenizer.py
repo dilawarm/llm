@@ -3,9 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
-try:  # pragma: no cover - tested indirectly by fallback path
+try:  # pragma: no cover
     import transformers as _transformers
-except Exception:  # pragma: no cover - import error is surfaced by tests
+except Exception:  # pragma: no cover
     _transformers = None  # type: ignore[assignment]
 
 

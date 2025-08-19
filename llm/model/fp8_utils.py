@@ -4,7 +4,7 @@ import torch
 
 try:
     import transformer_engine.pytorch as te  # type: ignore
-except Exception:  # pragma: no cover - TE is optional
+except Exception:  # pragma: no cover
     te = None
 
 

@@ -101,14 +101,12 @@ class TrainingConfig:
     checkpoint_every: int = 1
     log_hist_every: int = 1000
 
-    # Performance and input pipeline tuning
     dataloader_num_workers: int = 0
     prefetch_batches: int = 2
     pin_memory: bool = True
     persistent_workers: bool = True
     non_blocking_transfer: bool = True
 
-    # Automatic batch scaling to better use memory
     auto_scale_batch: bool = False
     auto_scale_interval: int = 50
     target_mem_fraction: float = 0.90
@@ -351,7 +349,7 @@ class Trainer:
             loss_main_last = loss_main.detach()
             loss_aux_last = loss_aux.detach()
             num_dropped_last = num_dropped
-        # Gradient clipping and stats
+
         total_gnorm = float(torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.grad_clip_norm))
         per_param_max = None
         if self.cfg.per_param_clip_norm is not None:
@@ -364,7 +362,7 @@ class Trainer:
         dt = time.time() - t0
 
         tps = total_tokens / max(dt, 1e-9)
-        # Memory stats
+
         allocated_gb = 0.0
         reserved_gb = 0.0
         if torch.cuda.is_available() and self.device.type == "cuda":
@@ -404,7 +402,7 @@ class Trainer:
                 self._train_iter = None
                 scalars = self._train_one_step()
             self.global_step += 1
-            # Logging
+
             self._log(
                 {
                     "train/loss": scalars["loss_total"],
@@ -416,7 +414,6 @@ class Trainer:
                     "mem/reserved_gb": scalars["mem/reserved_gb"],
                 }
             )
-            # Update EMA after logging the current raw value
             try:
                 decay = 0.95
                 if self._loss_ema is None:
@@ -425,24 +422,22 @@ class Trainer:
                     self._loss_ema = float(decay * self._loss_ema + (1.0 - decay) * float(scalars["loss_total"]))
             except Exception:
                 pass
-            # Log LR per param group
+
             for idx, group in enumerate(self.opt.param_groups):
                 lr = float(group.get("lr", 0.0))
                 self._log({f"lr/group_{idx}": lr})
-            # Log gradient stats if available
+
             grad_dict: dict[str, float] = {"grad/global_norm": float(scalars.get("grad/global_norm", 0.0))}
             if "grad/per_param_max" in scalars:
                 grad_dict["grad/per_param_max"] = float(scalars["grad/per_param_max"])
             self._log(grad_dict)
 
-            # Optionally scale up batch tokens to target memory utilization
             if self.cfg.auto_scale_batch and (self.global_step % max(1, int(self.cfg.auto_scale_interval)) == 0):
                 try:
                     alloc_gb, reserv_gb, total_gb = self._memory_stats_gb()
                     frac = (reserv_gb / max(total_gb, 1e-6)) if total_gb > 0 else 0.0
                     if frac < float(self.cfg.target_mem_fraction):
                         new_tokens = float(self.current_tokens_per_batch) * float(self.cfg.scale_up_factor)
-                        # Guard against exploding batch; rely on OOM handler to shrink if too big
                         self.current_tokens_per_batch = new_tokens
                         self.train_loader = self._build_loader(self.cfg.train_arrays)
                         self._train_iter = None
@@ -454,7 +449,7 @@ class Trainer:
                         )
                 except Exception:
                     pass
-            # Periodic histograms for gates and embeddings
+
             if self.cfg.log_hist_every > 0 and (self.global_step % self.cfg.log_hist_every == 0):
                 try:
                     for name, p in self.model.named_parameters():

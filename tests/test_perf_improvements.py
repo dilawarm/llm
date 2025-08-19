@@ -89,6 +89,6 @@ def test_auto_scale_batch_increases_when_memory_available(tmp_path: Path, monkey
     monkeypatch.setattr(tr, "_memory_stats_gb", fake_mem_stats, raising=True)
 
     before = tr.current_tokens_per_batch
-    tr.train()  # will run 6 steps and trigger autoscale at steps 2,4,6
+    tr.train()
     after = tr.current_tokens_per_batch
     assert after > before

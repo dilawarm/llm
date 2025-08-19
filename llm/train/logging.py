@@ -18,7 +18,7 @@ class WandbLogger:
         if wb is None:
             try:
                 wb = import_module("wandb")
-            except Exception:  # pragma: no cover - optional dep
+            except Exception:  # pragma: no cover
                 wb = None
 
         if wb is not None:
@@ -30,7 +30,7 @@ class WandbLogger:
                 self._wandb = None
                 self._run = None
                 self._enabled = False
-        else:  # pragma: no cover - used only when wandb is unavailable
+        else:  # pragma: no cover
             self._wandb = None
             self._run = None
             self._enabled = False

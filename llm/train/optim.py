@@ -11,7 +11,7 @@ from torch import nn
 
 try:
     from muon import MuonWithAuxAdam  # type: ignore
-except Exception:  # pragma: no cover - optional
+except Exception:  # pragma: no cover
     MuonWithAuxAdam = None
 
 from llm.model.transformer import HybridUNetTransformer
@@ -197,7 +197,6 @@ class PerLayerClipper:
             if p.grad is None or not p.requires_grad:
                 continue
             grad = p.grad
-            # Compute current norm and scale per-parameter
             if grad.is_sparse:
                 grad = grad.coalesce()
                 current = float(grad._values().norm(2))

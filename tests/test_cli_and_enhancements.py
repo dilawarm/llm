@@ -90,7 +90,6 @@ def test_cli_train_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_gradient_accumulation_and_dynamic_scaling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Disable wandb
     monkeypatch.setenv("WANDB_DISABLED", "true")
     corpus = tmp_path / "tiny.txt"
     _tiny_corpus(corpus)

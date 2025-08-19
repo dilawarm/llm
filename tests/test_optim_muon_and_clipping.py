@@ -32,10 +32,10 @@ def test_build_advanced_optimizer_muon_or_fallback() -> None:
     assert {"embeddings", "layers_1_8", "layers_9_16", "lm_head", "others"}.issuperset(meta.keys())
 
     group_lrs: dict[str, float] = {g.get("name", str(i)): g["lr"] for i, g in enumerate(opt.param_groups)}
-    assert any(abs(lr - 8e-4) < 1e-9 for lr in group_lrs.values())  # layers 1-8 Muon
-    assert any(abs(lr - 6e-4) < 1e-9 for lr in group_lrs.values())  # layers 9-16 Muon
-    assert any(abs(lr - 2e-3) < 1e-9 for lr in group_lrs.values())  # embeddings AdamW
-    assert any(abs(lr - 4e-4) < 1e-9 for lr in group_lrs.values())  # lm_head AdamW
+    assert any(abs(lr - 8e-4) < 1e-9 for lr in group_lrs.values())
+    assert any(abs(lr - 6e-4) < 1e-9 for lr in group_lrs.values())
+    assert any(abs(lr - 2e-3) < 1e-9 for lr in group_lrs.values())
+    assert any(abs(lr - 4e-4) < 1e-9 for lr in group_lrs.values())
 
     has_muon = _has_muon()
     if has_muon:
@@ -53,7 +53,7 @@ def test_scheduler_warmup_and_cosine_decay() -> None:
     warmup = 10
     sched = CosineWithWarmup(optimizer=opt, warmup_steps=warmup, total_steps=total_steps)
 
-    sched.step()  # step 1
+    sched.step()
     lrs_step1 = [g["lr"] for g in opt.param_groups]
     for lr, base in zip(lrs_step1, base_lrs, strict=True):
         assert lr == pytest.approx(base * (1 / warmup))
@@ -70,7 +70,7 @@ def test_per_layer_gradient_clipping_effectiveness() -> None:
     model = _tiny_model()
     for name, p in model.named_parameters():
         if p.requires_grad:
-            p.grad = torch.randn_like(p) * 1e3  # very large gradients
+            p.grad = torch.randn_like(p) * 1e3
 
     clipper = PerLayerClipper(max_norm=0.5)
     norms = clipper.clip(model)
