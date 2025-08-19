@@ -28,9 +28,13 @@ dependencies = [
     "muon-optimizer",
     "numpy>=2.3.2",
     "torch>=2.8.0",
-    "transformer-engine[pytorch]>=2.6.0.post1; sys_platform != 'darwin'",
     "transformers>=4.55.0",
     "wandb>=0.21.1",
+]
+
+[project.optional-dependencies]
+fp8 = [
+    "transformer-engine[pytorch]>=2.6.0.post1; platform_system == 'Linux'",
 ]
 
 [project.scripts]
