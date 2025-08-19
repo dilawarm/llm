@@ -4,6 +4,7 @@ import sys
 import types
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -54,7 +55,7 @@ def test_stochastic_depth_can_be_disabled(tmp_path: Path, monkeypatch: pytest.Mo
             pass
 
     fake_wandb = types.SimpleNamespace(init=lambda *a, **k: FakeRun())
-    monkeypatch.setitem(sys.modules, "wandb", fake_wandb)  # type: ignore[arg-type]
+    monkeypatch.setitem(sys.modules, "wandb", fake_wandb)
 
     cfg = TrainingConfig(
         vocab_size=256,
@@ -102,7 +103,7 @@ def test_per_param_clip_logging_and_bound(tmp_path: Path, monkeypatch: pytest.Mo
     trains, valids = _write_tiny_memmaps(tmp_path, vocab_size=256, seq_len=16, rows=64)
 
     # Capture logs
-    calls: list[dict] = []
+    calls: list[dict[str, Any]] = []
 
     class FakeRun:
         def log(self, data, step=None):
@@ -112,7 +113,7 @@ def test_per_param_clip_logging_and_bound(tmp_path: Path, monkeypatch: pytest.Mo
             pass
 
     fake_wandb = types.SimpleNamespace(init=lambda *a, **k: FakeRun())
-    monkeypatch.setitem(sys.modules, "wandb", fake_wandb)  # type: ignore[arg-type]
+    monkeypatch.setitem(sys.modules, "wandb", fake_wandb)
 
     clip_val = 0.25
     cfg = TrainingConfig(
@@ -166,7 +167,7 @@ def test_per_param_clip_logging_and_bound(tmp_path: Path, monkeypatch: pytest.Mo
 def test_logs_include_loss_ema(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     trains, valids = _write_tiny_memmaps(tmp_path, vocab_size=256, seq_len=16, rows=64)
 
-    calls: list[dict] = []
+    calls: list[dict[str, Any]] = []
 
     class FakeRun:
         def log(self, data, step=None):
@@ -176,7 +177,7 @@ def test_logs_include_loss_ema(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
             pass
 
     fake_wandb = types.SimpleNamespace(init=lambda *a, **k: FakeRun())
-    monkeypatch.setitem(sys.modules, "wandb", fake_wandb)  # type: ignore[arg-type]
+    monkeypatch.setitem(sys.modules, "wandb", fake_wandb)
 
     cfg = TrainingConfig(
         vocab_size=256,

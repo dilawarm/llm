@@ -122,9 +122,9 @@ class Trainer:
         # Enable TF32 for additional throughput on Ampere+/Hopper
         if self.device.type == "cuda":
             try:
-                torch.backends.cuda.matmul.allow_tf32 = True  # type: ignore[attr-defined]
-                torch.backends.cudnn.allow_tf32 = True  # type: ignore[attr-defined]
-                torch.backends.cudnn.benchmark = True  # type: ignore[attr-defined]
+                torch.backends.cuda.matmul.allow_tf32 = True
+                torch.backends.cudnn.allow_tf32 = True
+                torch.backends.cudnn.benchmark = True
             except Exception:
                 pass
         self.model = HybridUNetTransformer(
@@ -203,7 +203,7 @@ class Trainer:
         if num_workers > 0:
             dl_kwargs["prefetch_factor"] = int(max(2, self.cfg.prefetch_batches))
             dl_kwargs["persistent_workers"] = bool(self.cfg.persistent_workers)
-        loader: DataLoader[torch.Tensor] = DataLoader(**dl_kwargs)  # type: ignore[arg-type]
+        loader: DataLoader[torch.Tensor] = DataLoader(**dl_kwargs)
         # Attach attribute for tests to introspect
         if num_workers > 0:
             setattr(loader, "_prefetch_factor", int(max(2, self.cfg.prefetch_batches)))
