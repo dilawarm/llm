@@ -111,12 +111,15 @@ class TrainingConfig:
     auto_scale_interval: int = 50
     target_mem_fraction: float = 0.90
     scale_up_factor: float = 1.2
+    max_duration_seconds: float | None = None
 
 
 class Trainer:
     def __init__(self, cfg: TrainingConfig) -> None:
         self.cfg = cfg
         self.device = torch.device(cfg.device)
+        # Injectable time function for tests
+        self._time = time.time
         if self.device.type == "cuda":
             try:
                 torch.backends.cuda.matmul.allow_tf32 = True
@@ -321,7 +324,7 @@ class Trainer:
 
     def _train_one_step(self) -> dict[str, float]:
         self.model.train()
-        t0 = time.time()
+        t0 = self._time()
         total_tokens = 0
         micro_steps = max(1, int(self.cfg.gradient_accumulation_steps))
         self.opt.zero_grad(set_to_none=True)
@@ -359,7 +362,7 @@ class Trainer:
         self.opt.step()
         self.optimizer_step_count += 1
         self.scheduler.step()
-        dt = time.time() - t0
+        dt = self._time() - t0
 
         tps = total_tokens / max(dt, 1e-9)
 
@@ -387,6 +390,7 @@ class Trainer:
         return scalars
 
     def train(self) -> dict[str, Any]:
+        start_time = self._time()
         while self.global_step < self.cfg.max_steps:
             # Possibly scale tokens_per_batch and rebuild loader
             self._rebuild_train_loader_if_needed()
@@ -457,6 +461,16 @@ class Trainer:
                             self.logger.log_histogram(name=f"hist/{name}", values=p.detach().float().cpu().flatten().numpy(), step=self.global_step)
                 except Exception:
                     pass
+
+            if self.cfg.max_duration_seconds is not None:
+                elapsed = float(self._time() - start_time)
+                self._log({"time/elapsed_min": elapsed / 60.0})
+                if elapsed >= float(self.cfg.max_duration_seconds):
+                    val = self._validate()
+                    self.best_val = min(self.best_val, val)
+                    self._log({"val/loss": val, "val/best": self.best_val, "time/elapsed_min": elapsed / 60.0})
+                    self._save_checkpoint()
+                    break
 
             if self.global_step % self.cfg.validate_every == 0 or self.global_step == self.cfg.max_steps:
                 val = self._validate()

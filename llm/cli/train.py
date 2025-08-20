@@ -58,6 +58,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--auto-scale-interval", type=int, default=50)
     parser.add_argument("--target-mem-fraction", type=float, default=0.90)
     parser.add_argument("--scale-up-factor", type=float, default=1.2)
+    parser.add_argument(
+        "--max-duration-minutes",
+        type=float,
+        default=None,
+        help="Optional wall-clock budget in minutes. Training stops after this time and reports final validation.",
+    )
 
     args = parser.parse_args(argv)
 
@@ -115,6 +121,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         auto_scale_interval=int(args.auto_scale_interval),
         target_mem_fraction=float(args.target_mem_fraction),
         scale_up_factor=float(args.scale_up_factor),
+        max_duration_seconds=(float(args.max_duration_minutes) * 60.0 if args.max_duration_minutes is not None else None),
     )
 
     trainer = Trainer(cfg)

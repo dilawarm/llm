@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -99,6 +100,59 @@ def test_training_loop_end_to_end_small(tmp_path: Path, monkeypatch: pytest.Monk
     flat = {k for _step, d in calls["logs"] for k in d.keys()}
     assert {"train/loss", "batch/tokens_per_sec", "batch/size"}.issubset(flat)
     assert any("val/loss" in d for _s, d in calls["logs"])
+
+
+def test_time_budget_triggers_final_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[int | None, dict[str, Any]]] = []
+
+    class FakeRun:
+        def log(self, data: dict[str, Any], step: int | None = None) -> None:
+            calls.append((step, data))
+
+        def finish(self) -> None:
+            pass
+
+    monkeypatch.setitem(sys.modules, "wandb", SimpleNamespace(init=lambda *a, **k: FakeRun()))
+
+    train_txt = tmp_path / "train.txt"
+    valid_txt = tmp_path / "valid.txt"
+    _write_corpus(train_txt)
+    _write_corpus(valid_txt)
+    tok = SimpleBPETokenizer(vocab_size=512)
+    cache_dir = tmp_path / "cache"
+    train_arrays = tokenize_and_pack_to_npy([str(train_txt)], tok, sequence_length=32, output_dir=str(cache_dir / "train"))
+    valid_arrays = tokenize_and_pack_to_npy([str(valid_txt)], tok, sequence_length=32, output_dir=str(cache_dir / "valid"))
+
+    times = [0.0, 0.01, 10.0]
+
+    def fake_time() -> float:
+        return times.pop(0) if times else 10.0
+
+    cfg = TrainingConfig(
+        vocab_size=512,
+        sequence_length=32,
+        d_model=64,
+        n_heads=4,
+        n_layers=4,
+        max_steps=1000,
+        validate_every=99999,
+        tokens_per_batch=64,
+        use_amp=False,
+        stochastic_depth_drop=0.0,
+        aux_loss_weight=0.0,
+        checkpoint_dir=str(tmp_path / "ckpts"),
+        train_arrays=train_arrays,
+        valid_arrays=valid_arrays,
+        compile_model=False,
+        max_duration_seconds=1.0,
+    )
+    trainer = Trainer(cfg)
+    trainer._time = fake_time
+    state = trainer.train()
+
+    assert state["global_step"] < cfg.max_steps
+    assert any("val/loss" in d for _s, d in calls)
+    assert any("time/elapsed_min" in d for _s, d in calls)
 
 
 def test_auxiliary_loss_and_stochastic_depth_reporting(tmp_path: Path) -> None:
