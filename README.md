@@ -13,7 +13,7 @@ Python 3.13. Use `uv` or your own environment.
 
 1) Install
 ```bash
-uv run make install
+uv sync --all-extras
 ```
 
 2) Put your text files here (or point to your own):
