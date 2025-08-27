@@ -110,18 +110,18 @@ def _pretokenize_corpus(input_path: str, special_tokens: list[str]) -> dict[str,
     with Pool(processes=num_processes) as pool:
         chunk_results = pool.map(_process_chunk, chunk_args)
 
-    combined_freqs = Counter()
+    combined_freqs: Counter[str] = Counter()
     for chunk_freqs in chunk_results:
         combined_freqs.update(chunk_freqs)
 
     return dict(combined_freqs)
 
 
-def _process_chunk(args: tuple[str, int, int, list[str]]) -> Counter:
+def _process_chunk(args: tuple[str, int, int, list[str]]) -> Counter[str]:
     """Process a single chunk of the corpus for pre-tokenization."""
     input_path, start_pos, end_pos, special_tokens = args
 
-    word_freqs = Counter()
+    word_freqs: Counter[str] = Counter()
 
     with open(input_path, "rb") as f:
         f.seek(start_pos)
@@ -131,7 +131,7 @@ def _process_chunk(args: tuple[str, int, int, list[str]]) -> Counter:
     if special_tokens:
         escaped_tokens = [re.escape(token) for token in special_tokens]
         special_pattern = "|".join(escaped_tokens)
-        special_regex = re.compile(f"({special_pattern})")
+        special_regex = regex.compile(f"({special_pattern})")
     else:
         special_regex = None
 
@@ -140,7 +140,7 @@ def _process_chunk(args: tuple[str, int, int, list[str]]) -> Counter:
     return word_freqs
 
 
-def _process_text_chunk(text: str, word_freqs: Counter, special_tokens: list[str], special_regex: re.Pattern | None) -> None:
+def _process_text_chunk(text: str, word_freqs: Counter[str], special_tokens: list[str], special_regex: regex.Pattern[str] | None) -> None:
     """Process a text chunk and update word frequencies"""
     if special_regex:
         text_chunks = special_regex.split(text)
@@ -169,7 +169,7 @@ def _get_stats_bytes(word_splits: dict[str, list[bytes]], word_freqs: dict[str, 
         Dictionary mapping byte pairs to their frequencies
 
     """
-    pairs = defaultdict(int)
+    pairs: dict[tuple[bytes, bytes], int] = defaultdict(int)
 
     for word, freq in word_freqs.items():
         symbols = word_splits[word]
@@ -296,13 +296,13 @@ class Tokenizer:
 
         self.merge_ranks: dict[tuple[bytes, bytes], int] = {merge: i for i, merge in enumerate(self.merges)}
 
+        self.special_pattern: str | None = None
+        self.special_regex: regex.Pattern[str] | None = None
         if self.special_tokens:
             sorted_special_tokens = sorted(self.special_tokens, key=len, reverse=True)
             escaped_tokens = [re.escape(token) for token in sorted_special_tokens]
             self.special_pattern = "|".join(escaped_tokens)
             self.special_regex = regex.compile(f"({self.special_pattern})")
-        else:
-            self.special_regex = None
 
     @classmethod
     def from_files(cls, vocab_filepath: str, merges_filepath: str, special_tokens: list[str] | None = None) -> Tokenizer:
