@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from llm.data.prepare import tokenize_and_pack_to_npy
-from llm.data.tokenizer import SimpleBPETokenizer
+from llm.tokenization.bpe_tokenizer import Tokenizer
 from llm.train.loop import NpyMemmapDataset, Trainer, TrainingConfig
 
 
@@ -22,7 +22,7 @@ def _tiny_lines() -> list[str]:
 def test_memmap_dataset_tensor_conversion_emits_no_warning(tmp_path: Path) -> None:
     txt = tmp_path / "tiny.txt"
     txt.write_text("\n".join(_tiny_lines()), encoding="utf-8")
-    tok = SimpleBPETokenizer(vocab_size=1024)
+    tok = Tokenizer(vocab_size=1024)
     npy_paths = tokenize_and_pack_to_npy([str(txt)], tok, sequence_length=16, output_dir=str(tmp_path))
     assert npy_paths
 
@@ -40,7 +40,7 @@ def test_memmap_dataset_tensor_conversion_emits_no_warning(tmp_path: Path) -> No
 def test_oom_auto_recovers_by_reducing_tokens_per_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     txt = tmp_path / "tiny.txt"
     txt.write_text("\n".join(_tiny_lines() * 100), encoding="utf-8")
-    tok = SimpleBPETokenizer(vocab_size=512)
+    tok = Tokenizer(vocab_size=512)
     arrays = tokenize_and_pack_to_npy([str(txt)], tok, sequence_length=32, output_dir=str(tmp_path / "cache"))
 
     cfg = TrainingConfig(

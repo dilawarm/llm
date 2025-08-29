@@ -41,7 +41,7 @@ fp8 = [
 ]
 
 [project.scripts]
-pretokenize-owt = "llm.cli.pretokenize:main"
+pretokenize-owt = "llm.tokenization.encode_dataset:main"
 
 [tool.uv]
 native-tls = true

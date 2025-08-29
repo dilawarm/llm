@@ -9,7 +9,7 @@ from llm.train.loop import Trainer, TrainingConfig
 
 
 def _default_arrays(root: Path) -> tuple[list[str], list[str]]:
-    cache = root / "cache"
+    cache = root / "owt_cache"
     train = cache / "owt_train.npy"
     valid = cache / "owt_valid.npy"
     trains = [str(train)] if train.exists() else []
@@ -21,7 +21,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Train the Hybrid U-Net Transformer on pretokenized OpenWebText")
     parser.add_argument("--train-arrays", nargs="*", help="Paths to .npy arrays for training", default=None)
     parser.add_argument("--valid-arrays", nargs="*", help="Paths to .npy arrays for validation", default=None)
-    parser.add_argument("--vocab-size", type=int, default=50257)
+    parser.add_argument("--vocab-size", type=int, default=32000)
     parser.add_argument("--seq-len", type=int, default=512)
     parser.add_argument("--d-model", type=int, default=1024)
     parser.add_argument("--n-heads", type=int, default=8)
@@ -74,7 +74,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     train_arrays = args.train_arrays if args.train_arrays is not None and len(args.train_arrays) > 0 else default_tr
     valid_arrays = args.valid_arrays if args.valid_arrays is not None and len(args.valid_arrays) > 0 else default_va
     if not train_arrays or not valid_arrays:
-        print("Missing --train-arrays/--valid-arrays and defaults not found under cache/. Run llm.cli.pretokenize first.")
+        print("Missing --train-arrays/--valid-arrays and defaults not found under owt_cache/. Run llm.cli.pretokenize first.")
         return 2
 
     cfg = TrainingConfig(
