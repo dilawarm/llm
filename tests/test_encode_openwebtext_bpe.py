@@ -4,9 +4,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 
-from llm.tokenization.bpe_tokenizer import Tokenizer
+from llm.tokenization.bpe_tokenizer import load_openwebtext_tokenizer
 from llm.tokenization.encode_dataset import encode_openwebtext_to_npy
+from llm.train.loop import NpyMemmapDataset
 
 
 def _repo_root() -> Path:
@@ -24,20 +26,19 @@ def _owt_paths() -> tuple[Path, Path, Path, Path]:
 
 @pytest.mark.skipif(not (_repo_root() / "output" / "openwebtext_vocab.json").exists(), reason="OWT vocab not found")
 def test_load_openwebtext_bpe_tokenizer_has_expected_size() -> None:
-    vocab_path, merges_path, _train_txt, _valid_txt = _owt_paths()
-    tok = Tokenizer.from_files(str(vocab_path), str(merges_path), special_tokens=["<|endoftext|>"])
+    tok = load_openwebtext_tokenizer()
 
-    # Expect approximately 32k vocabulary including specials and byte tokens
-    assert len(tok.vocab) >= 32_000
-    # Special token should be encodable
+    assert len(tok.vocab) == 32_000
+
+    assert set(tok.vocab.keys()) == set(range(32_000))
+
     ids = tok.encode("hello<|endoftext|>world")
     assert any(i == tok.vocab_reverse.get(b"<|endoftext|>") for i in ids)
 
 
 @pytest.mark.skipif(not (_repo_root() / "output" / "openwebtext_vocab.json").exists(), reason="OWT vocab not found")
 def test_encode_decode_roundtrip_simple_ascii() -> None:
-    vocab_path, merges_path, _t, _v = _owt_paths()
-    tok = Tokenizer.from_files(str(vocab_path), str(merges_path), special_tokens=["<|endoftext|>"])
+    tok = load_openwebtext_tokenizer()
 
     for text in [
         "hello world",
@@ -47,7 +48,7 @@ def test_encode_decode_roundtrip_simple_ascii() -> None:
         ids = tok.encode(text)
         assert ids, "Expected some token ids"
         decoded = tok.decode(ids)
-        # Decoding should contain the original ASCII substring
+
         assert all(ch in decoded for ch in text), f"Decoded text missing parts: {decoded}"
 
 
@@ -58,7 +59,6 @@ def test_encode_decode_roundtrip_simple_ascii() -> None:
 def test_encode_openwebtext_to_npy_with_limits(tmp_path: Path) -> None:
     out_dir = tmp_path / "cache"
     seq_len = 64
-    # Keep tests fast by limiting bytes per file
     result = encode_openwebtext_to_npy(output_dir=str(out_dir), sequence_length=seq_len, limit_bytes=50_000)
 
     assert "train_arrays" in result and "valid_arrays" in result
@@ -70,5 +70,10 @@ def test_encode_openwebtext_to_npy_with_limits(tmp_path: Path) -> None:
         arr = np.load(p, mmap_mode="r")
         assert arr.dtype == np.int64
         assert arr.ndim == 2 and arr.shape[1] == seq_len
-        # Ensure at least one row was produced from the limited bytes
         assert arr.shape[0] >= 1
+
+    ds = NpyMemmapDataset(train_paths)
+    assert len(ds) >= 1
+    first = ds[0]
+
+    assert isinstance(first, torch.Tensor) and first.dtype == torch.long and first.numel() == seq_len

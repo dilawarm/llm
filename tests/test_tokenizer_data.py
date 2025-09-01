@@ -11,11 +11,14 @@ def _tiny_texts() -> list[str]:
     ]
 
 
-from llm.tokenization.bpe_tokenizer import Tokenizer
+from llm.tokenization.bpe_tokenizer import Tokenizer, load_openwebtext_tokenizer
 
 
 def test_tokenization_roundtrip() -> None:
-    tok = Tokenizer()
+    try:
+        tok = load_openwebtext_tokenizer()
+    except Exception:
+        tok = Tokenizer()
 
     for text in _tiny_texts():
         ids = tok.encode(text)
@@ -31,7 +34,10 @@ from llm.data.pipeline import pack_token_ids
 
 
 def test_sequence_packing_shapes_and_content(tmp_path: Path) -> None:
-    tok = Tokenizer()
+    try:
+        tok = load_openwebtext_tokenizer()
+    except Exception:
+        tok = Tokenizer()
     seq_len = 64
 
     texts = _tiny_texts() * 5
@@ -52,7 +58,10 @@ from llm.data.pipeline import OpenWebTextDataset, build_dataloader
 
 
 def test_async_dataloader_prefetch(tmp_path: Path) -> None:
-    tok = Tokenizer()
+    try:
+        tok = load_openwebtext_tokenizer()
+    except Exception:
+        tok = Tokenizer()
     seq_len = 64
 
     corpus_path = tmp_path / "tiny.txt"
