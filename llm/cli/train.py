@@ -37,7 +37,7 @@ def make_argparser() -> argparse.ArgumentParser:
     parser.add_argument("--grad-clip", type=float, default=1.0)
     parser.add_argument("--per-param-clip", type=float, default=0.0)
     parser.add_argument("--aux-weight", type=float, default=0.1)
-    parser.add_argument("--label-smoothing", type=float, default=0.1)
+    parser.add_argument("--label-smoothing", type=float, default=0.0)
     parser.add_argument("--use-fp8-attention", action="store_true")
     parser.add_argument("--prefer-muon-single", action="store_true")
     parser.add_argument("--warmup-steps", type=int, default=1000)
