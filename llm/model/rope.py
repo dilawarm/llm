@@ -23,7 +23,7 @@ class RotaryPositionalEmbedding:
     def apply_rope(self, q: torch.Tensor, k: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         # Shapes: (B, H, T, D)
         assert q.shape == k.shape
-        b, h, t, d = q.shape
+        _, _, t, d = q.shape
         device, dtype = q.device, q.dtype
         assert d == self.dim
         sin, cos = self._get_sin_cos(t, device, dtype)

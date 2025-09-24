@@ -43,10 +43,8 @@ fp8 = [
 [project.scripts]
 pretokenize-owt = "llm.tokenization.encode_dataset:main"
 
-[tool.uv]
-native-tls = true
-link-mode = "copy"
-dev-dependencies = [
+[dependency-groups]
+dev = [
     "genbadge[tests]>=1.1.1",
     "mypy>=1.15.0",
     "pre-commit>=4.1.0",
@@ -58,6 +56,10 @@ dev-dependencies = [
     "ruff",
     "setuptools-scm>=8.2.0",
 ]
+
+[tool.uv]
+native-tls = true
+link-mode = "copy"
 reinstall-package = ["ruff"]
 required-version = ">=0.7.2"
 

@@ -81,7 +81,6 @@ class HybridUNetTransformer(nn.Module):
         nn.init.xavier_uniform_(self.lm_head.weight)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        b, t = x.shape
         h = self.tok_emb(x)
         attn_mask = None
         skip: list[torch.Tensor] = []

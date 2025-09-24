@@ -428,7 +428,7 @@ class Trainer:
 
             if self.cfg.auto_scale_batch and (self.global_step % max(1, int(self.cfg.auto_scale_interval)) == 0):
                 try:
-                    alloc_gb, reserv_gb, total_gb = self._memory_stats_gb()
+                    _, reserv_gb, total_gb = self._memory_stats_gb()
                     frac = (reserv_gb / max(total_gb, 1e-6)) if total_gb > 0 else 0.0
                     if frac < float(self.cfg.target_mem_fraction):
                         new_tokens = float(self.current_tokens_per_batch) * float(self.cfg.scale_up_factor)
