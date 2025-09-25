@@ -77,7 +77,7 @@ class TrainingConfig:
     stochastic_depth_drop: float = 0.1
     stochastic_depth_drop_final: float | None = None
     aux_loss_weight: float = 0.1
-    label_smoothing: float = 0.1
+    label_smoothing: float = 0.0
     grad_clip_norm: float = 1.0
     per_param_clip_norm: float | None = None
     lr: float = 3e-4
