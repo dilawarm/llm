@@ -344,7 +344,7 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-fp8 = [
+linux = [
     { name = "transformer-engine", extra = ["pytorch"], marker = "sys_platform == 'linux'" },
 ]
 
@@ -368,13 +368,13 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.3.2" },
     { name = "tiktoken", specifier = ">=0.11.0" },
     { name = "torch", specifier = ">=2.8.0" },
-    { name = "transformer-engine", extras = ["pytorch"], marker = "sys_platform == 'linux' and extra == 'fp8'", specifier = ">=2.6.0.post1" },
+    { name = "transformer-engine", extras = ["pytorch"], marker = "sys_platform == 'linux' and extra == 'linux'", specifier = ">=2.6.0.post1" },
     { name = "transformers", specifier = ">=4.55.0" },
     { name = "types-psutil", specifier = ">=7.0.0.20250822" },
     { name = "types-regex", specifier = ">=2025.7.34.20250809" },
     { name = "wandb", specifier = ">=0.21.1" },
 ]
-provides-extras = ["fp8"]
+provides-extras = ["linux"]
 
 [package.metadata.requires-dev]
 dev = [
