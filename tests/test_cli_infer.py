@@ -66,7 +66,7 @@ def test_infer_cli_generates_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert "Prompt: Hello there" in out
     assert "Generated text:" in out
 
-    fake_llm = infer.LLM  # type: ignore[attr-defined]
+    fake_llm = infer.LLM
     assert fake_llm.last_model == str(checkpoint)
     prompts, sampling_params = fake_llm.last_generation_args
     assert prompts == ["Hello there"]
