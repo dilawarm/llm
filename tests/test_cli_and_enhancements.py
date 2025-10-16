@@ -9,7 +9,7 @@ import pytest
 
 from llm.cli.train import main as train_main
 from llm.data.prepare import tokenize_and_pack_to_npy
-from llm.data.tokenizer import SimpleBPETokenizer
+from llm.tokenization.bpe_tokenizer import Tokenizer
 from llm.train.loop import Trainer, TrainingConfig
 
 
@@ -27,7 +27,7 @@ def test_cli_train_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     valid_txt = tmp_path / "valid.txt"
     _tiny_corpus(train_txt)
     _tiny_corpus(valid_txt)
-    tok = SimpleBPETokenizer(vocab_size=2048)
+    tok = Tokenizer(vocab_size=2048)
     train_arrays = tokenize_and_pack_to_npy([str(train_txt)], tok, sequence_length=32, output_dir=str(tmp_path / "cache" / "train"))
     valid_arrays = tokenize_and_pack_to_npy([str(valid_txt)], tok, sequence_length=32, output_dir=str(tmp_path / "cache" / "valid"))
 
@@ -93,7 +93,7 @@ def test_gradient_accumulation_and_dynamic_scaling(tmp_path: Path, monkeypatch: 
     monkeypatch.setenv("WANDB_DISABLED", "true")
     corpus = tmp_path / "tiny.txt"
     _tiny_corpus(corpus)
-    tok = SimpleBPETokenizer(vocab_size=1024)
+    tok = Tokenizer(vocab_size=1024)
     arrays = tokenize_and_pack_to_npy([str(corpus)], tok, sequence_length=32, output_dir=str(tmp_path / "cache"))
 
     cfg = TrainingConfig(

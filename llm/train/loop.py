@@ -77,7 +77,7 @@ class TrainingConfig:
     stochastic_depth_drop: float = 0.1
     stochastic_depth_drop_final: float | None = None
     aux_loss_weight: float = 0.1
-    label_smoothing: float = 0.1
+    label_smoothing: float = 0.0
     grad_clip_norm: float = 1.0
     per_param_clip_norm: float | None = None
     lr: float = 3e-4
@@ -158,7 +158,6 @@ class Trainer:
         self.global_step = 0
         self.best_val = float("inf")
         self.optimizer_step_count = 0
-        self._loss_ema: float | None = None
 
         self.checkpoint_dir = Path(cfg.checkpoint_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -409,8 +408,7 @@ class Trainer:
 
             self._log(
                 {
-                    "train/loss": scalars["loss_total"],
-                    "train/loss_ema": (self._loss_ema if self._loss_ema is not None else scalars["loss_total"]),
+                    "train/loss": scalars["loss_main"],
                     "batch/size": compute_batch_size(int(self.current_tokens_per_batch), self.cfg.sequence_length),
                     "batch/tokens_per_sec": scalars["batch_tokens_per_sec"],
                     "regularization/dropped_blocks": scalars["num_dropped_blocks"],
@@ -418,14 +416,6 @@ class Trainer:
                     "mem/reserved_gb": scalars["mem/reserved_gb"],
                 }
             )
-            try:
-                decay = 0.95
-                if self._loss_ema is None:
-                    self._loss_ema = float(scalars["loss_total"])
-                else:
-                    self._loss_ema = float(decay * self._loss_ema + (1.0 - decay) * float(scalars["loss_total"]))
-            except Exception:
-                pass
 
             for idx, group in enumerate(self.opt.param_groups):
                 lr = float(group.get("lr", 0.0))
@@ -438,7 +428,7 @@ class Trainer:
 
             if self.cfg.auto_scale_batch and (self.global_step % max(1, int(self.cfg.auto_scale_interval)) == 0):
                 try:
-                    alloc_gb, reserv_gb, total_gb = self._memory_stats_gb()
+                    _, reserv_gb, total_gb = self._memory_stats_gb()
                     frac = (reserv_gb / max(total_gb, 1e-6)) if total_gb > 0 else 0.0
                     if frac < float(self.cfg.target_mem_fraction):
                         new_tokens = float(self.current_tokens_per_batch) * float(self.cfg.scale_up_factor)

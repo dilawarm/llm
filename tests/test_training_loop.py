@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from llm.data.prepare import tokenize_and_pack_to_npy
-from llm.data.tokenizer import SimpleBPETokenizer
+from llm.tokenization.bpe_tokenizer import Tokenizer
 from llm.train.loop import Trainer, TrainingConfig, compute_batch_size
 
 
@@ -28,7 +28,7 @@ def test_pretokenize_and_cache_npy(tmp_path: Path) -> None:
     _write_corpus(corpus)
 
     out_dir = tmp_path / "cache"
-    tok = SimpleBPETokenizer(vocab_size=2048)
+    tok = Tokenizer(vocab_size=2048)
     npy_paths = tokenize_and_pack_to_npy(
         text_files=[str(corpus)],
         tokenizer=tok,
@@ -70,7 +70,7 @@ def test_training_loop_end_to_end_small(tmp_path: Path, monkeypatch: pytest.Monk
     _write_corpus(valid_txt)
 
     cache_dir = tmp_path / "cache"
-    tok = SimpleBPETokenizer(vocab_size=2048)
+    tok = Tokenizer(vocab_size=2048)
     train_arrays = tokenize_and_pack_to_npy([str(train_txt)], tok, sequence_length=32, output_dir=str(cache_dir / "train"))
     valid_arrays = tokenize_and_pack_to_npy([str(valid_txt)], tok, sequence_length=32, output_dir=str(cache_dir / "valid"))
     assert train_arrays and valid_arrays
@@ -118,7 +118,7 @@ def test_time_budget_triggers_final_validation(tmp_path: Path, monkeypatch: pyte
     valid_txt = tmp_path / "valid.txt"
     _write_corpus(train_txt)
     _write_corpus(valid_txt)
-    tok = SimpleBPETokenizer(vocab_size=512)
+    tok = Tokenizer(vocab_size=512)
     cache_dir = tmp_path / "cache"
     train_arrays = tokenize_and_pack_to_npy([str(train_txt)], tok, sequence_length=32, output_dir=str(cache_dir / "train"))
     valid_arrays = tokenize_and_pack_to_npy([str(valid_txt)], tok, sequence_length=32, output_dir=str(cache_dir / "valid"))
@@ -158,7 +158,7 @@ def test_time_budget_triggers_final_validation(tmp_path: Path, monkeypatch: pyte
 def test_auxiliary_loss_and_stochastic_depth_reporting(tmp_path: Path) -> None:
     corpus = tmp_path / "tiny.txt"
     _write_corpus(corpus)
-    tok = SimpleBPETokenizer(vocab_size=512)
+    tok = Tokenizer(vocab_size=512)
     arrays = tokenize_and_pack_to_npy([str(corpus)], tok, sequence_length=32, output_dir=str(tmp_path / "cache"))
 
     cfg = TrainingConfig(
@@ -202,7 +202,7 @@ def test_checkpoint_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
     corpus = tmp_path / "tiny.txt"
     _write_corpus(corpus)
-    tok = SimpleBPETokenizer(vocab_size=512)
+    tok = Tokenizer(vocab_size=512)
     arrays = tokenize_and_pack_to_npy([str(corpus)], tok, sequence_length=32, output_dir=str(tmp_path / "cache"))
 
     ckpt_dir = tmp_path / "ckpts"

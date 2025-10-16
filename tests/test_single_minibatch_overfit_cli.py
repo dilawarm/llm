@@ -9,14 +9,14 @@ import pytest
 import torch
 
 from llm.data.prepare import tokenize_and_pack_to_npy
-from llm.data.tokenizer import SimpleBPETokenizer
+from llm.tokenization.bpe_tokenizer import Tokenizer
 from llm.train.loop import Trainer, TrainingConfig
 
 
 def _make_single_batch_arrays(tmp_path: Path, seq_len: int, batch_size: int) -> tuple[list[str], np.ndarray]:
     corpus = tmp_path / "tiny.txt"
     corpus.write_text("hello world\n" * 1000, encoding="utf-8")
-    tok = SimpleBPETokenizer(vocab_size=512)
+    tok = Tokenizer(vocab_size=512)
     paths = tokenize_and_pack_to_npy([str(corpus)], tok, sequence_length=seq_len, output_dir=str(tmp_path / "cache"))
     assert paths, "Expected at least one npy file"
     arr = np.load(paths[0], mmap_mode="r")

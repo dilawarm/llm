@@ -9,7 +9,7 @@ from llm.train.loop import Trainer, TrainingConfig
 
 
 def _default_arrays(root: Path) -> tuple[list[str], list[str]]:
-    cache = root / "cache"
+    cache = root / "owt_cache"
     train = cache / "owt_train.npy"
     valid = cache / "owt_valid.npy"
     trains = [str(train)] if train.exists() else []
@@ -17,11 +17,11 @@ def _default_arrays(root: Path) -> tuple[list[str], list[str]]:
     return trains, valids
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def make_argparser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Train the Hybrid U-Net Transformer on pretokenized OpenWebText")
     parser.add_argument("--train-arrays", nargs="*", help="Paths to .npy arrays for training", default=None)
     parser.add_argument("--valid-arrays", nargs="*", help="Paths to .npy arrays for validation", default=None)
-    parser.add_argument("--vocab-size", type=int, default=50257)
+    parser.add_argument("--vocab-size", type=int, default=32000)
     parser.add_argument("--seq-len", type=int, default=512)
     parser.add_argument("--d-model", type=int, default=1024)
     parser.add_argument("--n-heads", type=int, default=8)
@@ -37,7 +37,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--grad-clip", type=float, default=1.0)
     parser.add_argument("--per-param-clip", type=float, default=0.0)
     parser.add_argument("--aux-weight", type=float, default=0.1)
-    parser.add_argument("--label-smoothing", type=float, default=0.1)
+    parser.add_argument("--label-smoothing", type=float, default=0.0)
     parser.add_argument("--use-fp8-attention", action="store_true")
     parser.add_argument("--prefer-muon-single", action="store_true")
     parser.add_argument("--warmup-steps", type=int, default=1000)
@@ -58,6 +58,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--auto-scale-interval", type=int, default=50)
     parser.add_argument("--target-mem-fraction", type=float, default=0.90)
     parser.add_argument("--scale-up-factor", type=float, default=1.2)
+    parser.add_argument("--preset", type=str, default=None, help="Hardware preset, e.g., 'h100-80gb'")
     parser.add_argument(
         "--max-duration-minutes",
         type=float,
@@ -65,17 +66,39 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Optional wall-clock budget in minutes. Training stops after this time and reports final validation.",
     )
 
-    args = parser.parse_args(argv)
+    return parser
 
-    os.environ.setdefault("WANDB_DISABLED", "false")
+
+def _apply_preset_overrides(args: argparse.Namespace) -> argparse.Namespace:
+    preset = (args.preset or "").strip().lower()
+    if preset == "h100-80gb":
+        args.d_model = 768
+        args.n_layers = 12
+        args.seq_len = 512
+        args.tokens_per_batch = 24576
+        args.grad_accum = 3
+        args.use_amp = True
+        args.gradient_checkpointing = True
+        args.num_workers = 12
+        args.prefetch_batches = 2
+        args.pin_memory = True
+        args.persistent_workers = True
+        args.non_blocking = True
+        args.auto_scale_batch = True
+        args.auto_scale_interval = 100
+        args.target_mem_fraction = 0.95
+        args.scale_up_factor = 1.15
+        args.use_fp8_attention = True
+    return args
+
+
+def build_config_from_parsed_args(args: argparse.Namespace) -> TrainingConfig:
+    args = _apply_preset_overrides(args)
 
     project_root = Path(__file__).resolve().parents[2]
     default_tr, default_va = _default_arrays(project_root)
     train_arrays = args.train_arrays if args.train_arrays is not None and len(args.train_arrays) > 0 else default_tr
     valid_arrays = args.valid_arrays if args.valid_arrays is not None and len(args.valid_arrays) > 0 else default_va
-    if not train_arrays or not valid_arrays:
-        print("Missing --train-arrays/--valid-arrays and defaults not found under cache/. Run llm.cli.pretokenize first.")
-        return 2
 
     cfg = TrainingConfig(
         vocab_size=args.vocab_size,
@@ -123,6 +146,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         scale_up_factor=float(args.scale_up_factor),
         max_duration_seconds=(float(args.max_duration_minutes) * 60.0 if args.max_duration_minutes is not None else None),
     )
+    return cfg
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = make_argparser()
+    args = parser.parse_args(argv)
+
+    os.environ.setdefault("WANDB_DISABLED", "false")
+
+    cfg = build_config_from_parsed_args(args)
+    if not cfg.train_arrays or not cfg.valid_arrays:
+        print("Missing --train-arrays/--valid-arrays and defaults not found under owt_cache/. Run llm.cli.pretokenize first.")
+        return 2
 
     trainer = Trainer(cfg)
     state = trainer.train()

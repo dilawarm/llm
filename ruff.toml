@@ -36,7 +36,6 @@ lint.ignore = [
     "PLW2901",
     "RUF015",
     "UP007",  # This doesn't work in older Python versions
-    "PD901",
     "PERF203",
     "PERF401",
     "PLR2004",

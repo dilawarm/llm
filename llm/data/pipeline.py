@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from .tokenizer import TokenizerProtocol
 
 import torch
 from torch.utils.data import DataLoader, Dataset
+
+from llm.tokenization.bpe_tokenizer import Tokenizer
 
 
 def pack_token_ids(token_ids: Sequence[int], sequence_length: int) -> torch.Tensor:
@@ -24,7 +22,7 @@ def pack_token_ids(token_ids: Sequence[int], sequence_length: int) -> torch.Tens
 
 
 class OpenWebTextDataset(Dataset[torch.Tensor]):
-    def __init__(self, files: list[str], tokenizer: TokenizerProtocol, sequence_length: int) -> None:
+    def __init__(self, files: list[str], tokenizer: Tokenizer, sequence_length: int) -> None:
         self.files = files
         self.tokenizer = tokenizer
         self.sequence_length = sequence_length

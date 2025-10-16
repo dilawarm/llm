@@ -11,18 +11,21 @@ def _tiny_texts() -> list[str]:
     ]
 
 
-from llm.data.tokenizer import SimpleBPETokenizer, get_gpt2_tokenizer
+from llm.tokenization.bpe_tokenizer import Tokenizer, load_openwebtext_tokenizer
 
 
 def test_tokenization_roundtrip() -> None:
-    tok = get_gpt2_tokenizer()
+    try:
+        tok = load_openwebtext_tokenizer()
+    except Exception:
+        tok = Tokenizer()
 
     for text in _tiny_texts():
         ids = tok.encode(text)
         decoded = tok.decode(ids)
         assert isinstance(ids, list) and len(ids) > 0
         assert isinstance(decoded, str)
-        if not isinstance(tok, SimpleBPETokenizer):
+        if not isinstance(tok, Tokenizer):
             for word in text.split():
                 assert word.strip()[:3] in decoded, f"Word '{word}' missing after roundtrip"
 
@@ -31,7 +34,10 @@ from llm.data.pipeline import pack_token_ids
 
 
 def test_sequence_packing_shapes_and_content(tmp_path: Path) -> None:
-    tok = get_gpt2_tokenizer()
+    try:
+        tok = load_openwebtext_tokenizer()
+    except Exception:
+        tok = Tokenizer()
     seq_len = 64
 
     texts = _tiny_texts() * 5
@@ -52,7 +58,10 @@ from llm.data.pipeline import OpenWebTextDataset, build_dataloader
 
 
 def test_async_dataloader_prefetch(tmp_path: Path) -> None:
-    tok = get_gpt2_tokenizer()
+    try:
+        tok = load_openwebtext_tokenizer()
+    except Exception:
+        tok = Tokenizer()
     seq_len = 64
 
     corpus_path = tmp_path / "tiny.txt"

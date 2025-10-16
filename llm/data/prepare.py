@@ -5,13 +5,14 @@ from pathlib import Path
 
 import numpy as np
 
+from llm.tokenization.bpe_tokenizer import Tokenizer
+
 from .pipeline import pack_token_ids
-from .tokenizer import TokenizerProtocol
 
 
 def tokenize_and_pack_to_npy(
     text_files: Iterable[str],
-    tokenizer: TokenizerProtocol,
+    tokenizer: Tokenizer,
     sequence_length: int,
     output_dir: str,
 ) -> list[str]:

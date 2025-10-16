@@ -8,8 +8,8 @@ import pytest
 
 import llm.train.optim as opt_mod
 from llm.data.prepare import tokenize_and_pack_to_npy
-from llm.data.tokenizer import SimpleBPETokenizer
 from llm.model.transformer import HybridUNetTransformer
+from llm.tokenization.bpe_tokenizer import Tokenizer
 from llm.train.loop import Trainer, TrainingConfig
 
 
@@ -66,7 +66,7 @@ def test_training_loop_runs_with_fp8_flag_on_cpu(tmp_path: Any, monkeypatch: pyt
     monkeypatch.setenv("WANDB_DISABLED", "true")
     corpus = tmp_path / "tiny.txt"
     corpus.write_text("hello world\n" * 200, encoding="utf-8")
-    tok = SimpleBPETokenizer(vocab_size=512)
+    tok = Tokenizer(vocab_size=512)
     arrays = tokenize_and_pack_to_npy([str(corpus)], tok, sequence_length=32, output_dir=str(tmp_path / "cache"))
 
     cfg = TrainingConfig(

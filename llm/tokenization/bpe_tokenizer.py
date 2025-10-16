@@ -14,6 +14,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from multiprocessing import Pool, cpu_count
+from pathlib import Path
 
 import regex
 
@@ -89,6 +90,22 @@ def _pretokenize_corpus(input_path: str, special_tokens: list[str]) -> dict[str,
         Dictionary mapping pre-tokens to their frequencies
 
     """
+    try:
+        file_size = os.path.getsize(input_path)
+    except Exception:
+        file_size = 0
+    if file_size < 1_000_000:  # <1MB
+        with open(input_path, "rb") as f:
+            text = f.read().decode("utf-8", errors="ignore")
+        word_freqs: Counter[str] = Counter()
+        special_regex = None
+        if special_tokens:
+            escaped_tokens = [re.escape(token) for token in special_tokens]
+            special_pattern = "|".join(escaped_tokens)
+            special_regex = regex.compile(f"({special_pattern})")
+        _process_text_chunk(text, word_freqs, special_tokens, special_regex)
+        return dict(word_freqs)
+
     num_processes = cpu_count()
 
     with open(input_path, "rb") as f:
@@ -268,9 +285,21 @@ def _merge_vocab_bytes_with_index(
 
 
 class Tokenizer:
-    """BPE tokenizer for encoding and decoding text."""
+    """
+    BPE tokenizer for encoding and decoding text.
 
-    def __init__(self, vocab: dict[int, bytes], merges: list[tuple[bytes, bytes]], special_tokens: list[str] | None = None) -> None:
+    Supports two initialization modes:
+    - Provide explicit `vocab` and `merges` (preferred for real tokenizers)
+    - Provide `vocab_size` only for a simple byte-level tokenizer with an extended, unused vocab head
+    """
+
+    def __init__(
+        self,
+        vocab: dict[int, bytes] | None = None,
+        merges: list[tuple[bytes, bytes]] | None = None,
+        special_tokens: list[str] | None = None,
+        vocab_size: int | None = None,
+    ) -> None:
         """
         Initialize the tokenizer with vocabulary, merges, and special tokens.
 
@@ -278,8 +307,33 @@ class Tokenizer:
             vocab: Dictionary mapping token IDs to bytes
             merges: List of BPE merges in order of creation
             special_tokens: Optional list of special tokens to preserve
+            vocab_size: If provided (and vocab/merges are None), create a simple byte-level tokenizer
 
         """
+        if vocab is None and merges is None and vocab_size is not None:
+            vs = int(vocab_size)
+            if vs < 256:
+                raise ValueError("vocab_size must be >= 256 for byte-level fallback")
+            tmp_vocab: dict[int, bytes] = {}
+            next_id = 0
+            specials = special_tokens or []
+            for s in specials:
+                tmp_vocab[next_id] = s.encode("utf-8")
+                next_id += 1
+
+            for i in range(256):
+                tmp_vocab[next_id] = bytes([i])
+                next_id += 1
+
+            while next_id < vs:
+                tmp_vocab[next_id] = f"<unused_{next_id}>".encode()
+                next_id += 1
+            vocab = tmp_vocab
+            merges = []
+
+        if vocab is None or merges is None:
+            raise TypeError("Tokenizer requires either (vocab, merges) or vocab_size")
+
         self.vocab = vocab.copy()
         self.merges = merges.copy()
         self.special_tokens = special_tokens or []
@@ -528,3 +582,18 @@ class Tokenizer:
         if buffer:
             token_ids = self.encode(buffer)
             yield from token_ids
+
+
+def load_openwebtext_tokenizer() -> Tokenizer:
+    """
+    Load the OpenWebText-trained BPE tokenizer from the repository output/ folder.
+
+    Expects `output/openwebtext_vocab.json` and `output/openwebtext_merges.pkl` to exist.
+    Includes the GPT-2 end-of-text special token.
+    """
+    root = Path(__file__).resolve().parents[2]
+    vocab_path = root / "output" / "openwebtext_vocab.json"
+    merges_path = root / "output" / "openwebtext_merges.pkl"
+    if not vocab_path.exists() or not merges_path.exists():
+        raise FileNotFoundError("OpenWebText vocab/merges not found in output/. Run training or provide assets.")
+    return Tokenizer.from_files(str(vocab_path), str(merges_path), special_tokens=["<|endoftext|>"])
