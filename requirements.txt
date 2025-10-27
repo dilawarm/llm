@@ -92,7 +92,7 @@ packaging==25.0
     #   huggingface-hub
     #   transformers
     #   wandb
-platformdirs==4.4.0
+platformdirs==4.5.0
     # via wandb
 protobuf==6.32.1
     # via wandb
