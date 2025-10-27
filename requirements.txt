@@ -139,7 +139,7 @@ transformers==4.56.2
     # via llm
 triton==3.4.0 ; platform_machine == 'x86_64' and sys_platform == 'linux'
     # via torch
-types-psutil==7.0.0.20250822
+types-psutil==7.0.0.20251001
     # via llm
 types-regex==2025.9.18.20250921
     # via llm
